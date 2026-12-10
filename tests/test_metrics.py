@@ -4,8 +4,8 @@ from app.matcher import ScoreEntry
 from app.metrics import AttemptForStats, compute_stats
 
 
-def A(true, scores, status="scored", reason=None):  # scores: [(pid, tid, score)]
-    return AttemptForStats(true, status, reason, [ScoreEntry(*s) for s in scores])
+def A(true, scores, status="scored", reason=None, label_tid=None):  # scores: [(pid, tid, score)]
+    return AttemptForStats(true, status, reason, [ScoreEntry(*s) for s in scores], label_template_id=label_tid)
 
 
 CUR = {1: 10, 2: 20}
@@ -33,7 +33,7 @@ def test_stale_template_scores_excluded():
 
 
 def test_rejected_counts_in_fta_and_e2e():
-    atts = [A(1, [(1, 10, 0.8), (2, 20, 0.1)]), A(1, [], status="rejected", reason="NO_FACE")]
+    atts = [A(1, [(1, 10, 0.8), (2, 20, 0.1)]), A(1, [], status="rejected", reason="NO_FACE", label_tid=10)]
     s = compute_stats(atts, CUR, 0.4, 0.01)
     assert s["fta"] == 0.5 and s["fta_genuine"] == 0.5 and s["fta_by_reason"] == {"NO_FACE": 1}
     i = s["thresholds"].index(0.4)
@@ -48,3 +48,16 @@ def test_empty_and_one_sided_inputs_do_not_crash():
     s = compute_stats([], CUR, 0.4, 0.01)
     assert s["fta"] is None and s["far"][0] is None and s["threshold_at_target"] is None
     assert s["min_measurable_far"] is None and s["ident"]["rank1_accuracy"] is None
+
+
+def test_rejections_before_reenroll_are_stale():
+    """Từ chối với template cũ không được tính vào FTA genuine của template hiện hành."""
+    def R(tid):
+        return AttemptForStats(1, "rejected", "NO_FACE", [], label_template_id=tid)
+    atts = [R(9), R(9), A(1, [(1, 9, 0.8), (2, 20, 0.1)]), A(1, [(1, 10, 0.8), (2, 20, 0.1)])]
+    s = compute_stats(atts, CUR, 0.4, 0.01)
+    assert s["fta_genuine"] == 0.0 and s["stale_attempts"] == 3
+    i = s["thresholds"].index(0.4)
+    assert s["frr_e2e"][i] == 0.0
+    s = compute_stats([R(10)], CUR, 0.4, 0.01)
+    assert s["fta_genuine"] == 1.0

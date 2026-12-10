@@ -182,3 +182,16 @@ def test_too_many_images(client, fake):
     r = client.post(f"/api/persons/{pid}/enroll", data={"x": "1"})
     assert r.status_code == 422 and r.json()["code"] == "NOT_ENOUGH_GOOD_FRAMES"
     assert fake.received == []
+
+
+def test_rejection_before_reenroll_becomes_stale(client, fake):
+    a = enrolled(client, fake, "An", unit(0))
+    fake.queue(fail_result())
+    client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(a)})
+    assert client.get("/api/stats").json()["fta_genuine"] == 1.0
+    assert client.get("/api/attempts").json()[0]["stale"] is False
+    fake.queue(ok_result(vector=unit(0)))
+    client.post(f"/api/persons/{a}/enroll", files=jpegs(5))  # đăng ký lại
+    s = client.get("/api/stats").json()
+    assert s["fta_genuine"] is None and s["stale_attempts"] == 1
+    assert client.get("/api/attempts").json()[0]["stale"] is True

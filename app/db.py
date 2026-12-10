@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS attempts(
   true_person_id INTEGER, status TEXT NOT NULL CHECK(status IN ('scored','rejected')),
   reject_reason TEXT, query_embedding BLOB, query_norm REAL,
   top1_person_id INTEGER, top1_score REAL, scores_json TEXT,
-  threshold_at_time REAL NOT NULL, image_path TEXT, excluded INTEGER NOT NULL DEFAULT 0);
+  threshold_at_time REAL NOT NULL, image_path TEXT, excluded INTEGER NOT NULL DEFAULT 0,
+  label_template_id INTEGER);
 CREATE INDEX IF NOT EXISTS idx_templates_pm ON templates(person_id, model_version);
 CREATE INDEX IF NOT EXISTS idx_attempts_mv ON attempts(model_version);
 """
@@ -55,6 +56,9 @@ class Repo:
         with self._lock:
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.executescript(SCHEMA)
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(attempts)")}
+            if "label_template_id" not in cols:  # DB tạo trước khi có cột này
+                self._conn.execute("ALTER TABLE attempts ADD COLUMN label_template_id INTEGER")
             self._conn.commit()
 
     def _exec(self, sql: str, params=()) -> sqlite3.Cursor:
@@ -113,15 +117,16 @@ class Repo:
     def add_attempt(self, *, model_version: str, true_person_id: int | None, status: str,
                     reject_reason: str | None, query_embedding: np.ndarray | None, query_norm: float | None,
                     top1_person_id: int | None, top1_score: float | None, scores: list[ScoreEntry],
-                    threshold_at_time: float, image_path: str | None) -> int:
+                    threshold_at_time: float, image_path: str | None,
+                    label_template_id: int | None = None) -> int:
         scores_json = json.dumps([{"person_id": e.person_id, "template_id": e.template_id, "score": e.score}
                                   for e in scores])
         return self._exec(
             "INSERT INTO attempts(created_at, model_version, true_person_id, status, reject_reason, "
-            "query_embedding, query_norm, top1_person_id, top1_score, scores_json, threshold_at_time, image_path) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "query_embedding, query_norm, top1_person_id, top1_score, scores_json, threshold_at_time, image_path, "
+            "label_template_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (_now(), model_version, true_person_id, status, reject_reason, _blob(query_embedding), query_norm,
-             top1_person_id, top1_score, scores_json, threshold_at_time, image_path)).lastrowid
+             top1_person_id, top1_score, scores_json, threshold_at_time, image_path, label_template_id)).lastrowid
 
     @staticmethod
     def _attempt_dict(r: sqlite3.Row) -> dict:

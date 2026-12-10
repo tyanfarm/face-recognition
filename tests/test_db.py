@@ -79,3 +79,17 @@ def test_person_ids_not_reused_after_delete(repo):
     a = repo.create_person("An")
     repo.delete_person(a)
     assert repo.create_person("Bình") != a
+
+
+def test_attempt_stores_label_template_and_migrates_old_db(tmp_path):
+    import sqlite3 as sq
+    db = tmp_path / "old.db"
+    con = sq.connect(db)
+    con.execute("CREATE TABLE attempts(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, "
+                "model_version TEXT NOT NULL, true_person_id INTEGER, status TEXT NOT NULL, reject_reason TEXT, "
+                "query_embedding BLOB, query_norm REAL, top1_person_id INTEGER, top1_score REAL, scores_json TEXT, "
+                "threshold_at_time REAL NOT NULL, image_path TEXT, excluded INTEGER NOT NULL DEFAULT 0)")
+    con.commit(); con.close()
+    repo = Repo(db)
+    aid = _attempt(repo, 1, label_template_id=7)
+    assert repo.get_attempt(aid)["label_template_id"] == 7

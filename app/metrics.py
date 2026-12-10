@@ -17,6 +17,7 @@ class AttemptForStats:
     status: str  # "scored" | "rejected"
     reject_reason: str | None
     scores: list[ScoreEntry]
+    label_template_id: int | None = None  # template hiện hành của người được gắn nhãn lúc quét
 
 
 def _rate(num: int, den: int) -> float | None:
@@ -39,9 +40,13 @@ def compute_stats(attempts: list[AttemptForStats], current_templates: dict[int, 
         if a.status == "rejected":
             n_rejected += 1
             reasons[a.reject_reason or "UNKNOWN"] += 1
-            if a.true_person_id is not None and a.true_person_id in current_templates:
-                gen_attempts += 1
-                gen_rejected += 1
+            if a.true_person_id is not None:
+                # chỉ tính vào FTA genuine nếu lần quét thuộc template hiện hành của người đó
+                if a.label_template_id is not None and current_templates.get(a.true_person_id) == a.label_template_id:
+                    gen_attempts += 1
+                    gen_rejected += 1
+                else:
+                    stale += 1
             continue
         valid = [e for e in a.scores if current_templates.get(e.person_id) == e.template_id]
         if a.true_person_id is not None:

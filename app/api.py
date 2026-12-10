@@ -66,7 +66,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         if pid is None:
             return False
         if a["status"] == "rejected":
-            return pid not in cur
+            return a.get("label_template_id") is None or cur.get(pid) != a["label_template_id"]
         return not any(e.person_id == pid and cur.get(pid) == e.template_id for e in a["scores"])
 
     def public_frames(r: ProcessResult) -> list[dict]:
@@ -137,7 +137,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         best = agg.best_index if agg.best_index is not None and agg.best_index < len(data) else 0
         image_path = save_image(f"attempts/{uuid.uuid4().hex}.jpg", data[best])
         common = dict(model_version=mv, true_person_id=label, threshold_at_time=settings.threshold,
-                      image_path=image_path)
+                      image_path=image_path, label_template_id=cur[label][0] if label is not None else None)
         if not agg.ok:
             aid = repo.add_attempt(**common, status="rejected", reject_reason=agg.reason.value,
                                    query_embedding=None, query_norm=agg.norm, top1_person_id=None,
@@ -187,7 +187,8 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
     @app.get("/api/stats")
     def stats(target_far: float = 0.01, threshold: float | None = None):
         cur = {pid: tid for pid, (tid, _) in repo.current_templates(mv).items()}
-        atts = [AttemptForStats(a["true_person_id"], a["status"], a["reject_reason"], a["scores"])
+        atts = [AttemptForStats(a["true_person_id"], a["status"], a["reject_reason"], a["scores"],
+                                a["label_template_id"])
                 for a in repo.list_attempts(mv) if not a["excluded"]]
         return compute_stats(atts, cur, settings.threshold if threshold is None else threshold, target_far)
 
