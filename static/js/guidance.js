@@ -125,7 +125,7 @@ export function selectFrames(cands, k, minGap) {
 // ---------- Chế độ nhận diện: kiểm tra lỏng, không oval, không yêu cầu căn vị trí ----------
 
 export const LOOSE = {
-  minWidth: 0.12, // bề rộng mặt / bề rộng khung hình
+  minWidth: 0.07, // bề rộng mặt / bề rộng khung hình (~45 px ở 640 px, ngồi tới ~1.5 m; server chặn ở 40 px)
   maxYaw: 30,
   maxPitch: 25,
   maxRoll: 25,

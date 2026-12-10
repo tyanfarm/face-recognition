@@ -42,8 +42,9 @@ test("finished session is frozen", () => {
 
 test("reducers do not mutate input", () => {
   const s = newSession(0);
+  const copy = { ...s };
   onResult(s, scored(null), 1000);
-  assert.deepEqual(s, newSession(0));
+  assert.deepEqual(s, copy);
 });
 
 test("outcome messages", () => {
@@ -51,4 +52,11 @@ test("outcome messages", () => {
   assert.equal(outcomeMessage({ kind: "unknown" }), "Không nhận ra");
   assert.equal(outcomeMessage({ kind: "timeout", multi: true }), "Không nhận diện được: có nhiều hơn một khuôn mặt");
   assert.equal(outcomeMessage({ kind: "timeout", multi: false }), "Không nhận diện được, hãy thử lại");
+});
+
+test("each session gets a distinct id; replies for another session are ignored", () => {
+  const old = newSession(0), cur = newSession(0);
+  assert.notEqual(old.id, cur.id);
+  assert.equal(onResult(cur, scored(1, "An"), 1000, old.id), cur);
+  assert.equal(onResult(cur, scored(1, "An"), 1000, cur.id).outcome.kind, "identified");
 });

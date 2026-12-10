@@ -2,15 +2,20 @@
 
 export const SESSION = { maxBelow: 3, timeoutMs: 30000, retryDelayMs: 500 };
 
+let nextId = 1;
+
 export function newSession(now) {
-  return { start: now, attempts: 0, below: 0, outcome: null };
+  return { id: nextId++, start: now, attempts: 0, below: 0, outcome: null };
 }
 
 const timedOut = (s, now) => now - s.start >= SESSION.timeoutMs;
 
-/** Kết quả một lần gọi /api/identify. Nhận ra được luôn thắng, kể cả khi đã quá giờ. */
-export function onResult(s, resp, now) {
-  if (s.outcome) return s;
+/**
+ * Kết quả một lần gọi /api/identify. Nhận ra được luôn thắng, kể cả khi đã quá giờ.
+ * sessionId: id của phiên đã gửi request; phản hồi muộn của phiên cũ bị bỏ qua.
+ */
+export function onResult(s, resp, now, sessionId = s.id) {
+  if (s.outcome || sessionId !== s.id) return s;
   const n = { ...s, attempts: s.attempts + 1 };
   if (resp.status === "scored" && resp.matched_person_id != null) {
     return { ...n, outcome: { kind: "identified", personId: resp.matched_person_id, name: resp.matched_name, resp } };

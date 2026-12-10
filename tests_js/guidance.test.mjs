@@ -95,7 +95,7 @@ test("loose: priorities", () => {
   assert.equal(evaluateLoose({ faces: [], ...ok }).code, "NO_FACE");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .3), face(.2, .2, .1)], ...ok }).code, "MULTI");
   assert.equal(evaluateLoose({ faces: [face(.05, .5, .2)], ...ok }).code, "EDGE");
-  assert.equal(evaluateLoose({ faces: [face(.5, .5, .1)], ...ok }).code, "FAR");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .05)], ...ok }).code, "FAR");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .3, { yaw: 35, pitch: 0, roll: 0 })], ...ok }).code, "POSE");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .3)], brightness: 40, sharpness: 200 }).code, "DARK");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .3)], brightness: 230, sharpness: 200 }).code, "BRIGHT");
@@ -105,9 +105,14 @@ test("loose: priorities", () => {
 test("loose: every code has a message; multi copy", () => {
   for (const c of ["NO_FACE", "MULTI", "EDGE", "FAR", "POSE", "DARK", "BRIGHT", "BLUR", "OK"]) assert.ok(LOOSE_MESSAGES[c]);
   assert.equal(LOOSE_MESSAGES.MULTI, "Có nhiều hơn một khuôn mặt — chỉ để một người trong khung");
-  assert.equal(LOOSE.minWidth, 0.12);
+  assert.equal(LOOSE.minWidth, 0.07);
 });
 
 test("strict evaluate unchanged for the same off-centre face", () => {
   assert.notEqual(evaluate({ faces: [face(.2, .3, .2)], ...ok }).code, "OK");
+});
+
+test("loose: seated ~1.5 m away (face ≈ 8% of frame width) is OK", () => {
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .08)], ...ok }).code, "OK");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .06)], ...ok }).code, "FAR");
 });

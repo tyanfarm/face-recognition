@@ -78,7 +78,7 @@ Looser evaluator `evaluateLoose()` in `guidance.js` (pure, unit-tested); enroll'
 |---|---|
 | Faces | exactly 1 (0 → "Không thấy khuôn mặt", ≥2 → "Chỉ một người trong khung") |
 | Position | anywhere, face box fully inside the frame |
-| Size | face width ≥ 12% of frame width (~77 px at 640×480) |
+| Size | face width ≥ 7% of frame width (~45 px at 640×480; seated up to ~1.5 m; server floor 40 px) |
 | Pose | \|yaw\| ≤ 30°, \|pitch\| ≤ 25°, \|roll\| ≤ 25° |
 | Brightness | 50–220 |
 | Sharpness | ≥ 30 (half of enroll) |

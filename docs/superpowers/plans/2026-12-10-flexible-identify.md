@@ -15,7 +15,7 @@
 - Enroll behaviour and thresholds unchanged: `min_face_px = 80`, `min_good_frames = 2`, strict `evaluate()` in `guidance.js`.
 - Identify: `identify_min_face_px = 40`, `identify_min_good_frames = 2`.
 - `min_norm`, `det_score_min`, `det_count_thresh`, server multi-face rejection unchanged for both profiles.
-- Loose client gate: exactly 1 face; box fully inside frame; face width ≥ 0.12 of frame width; |yaw| ≤ 30, |pitch| ≤ 25, |roll| ≤ 25; brightness 50–220; sharpness ≥ 30.
+- Loose client gate: exactly 1 face; box fully inside frame; face width ≥ 0.07 of frame width (was 0.12, corrected in final review); |yaw| ≤ 30, |pitch| ≤ 25, |roll| ≤ 25; brightness 50–220; sharpness ≥ 30.
 - Session: settle 300 ms → collect 1000 ms, up to 5 frames; rejected → retry after 500 ms; 3 scored-below-threshold → "Không nhận ra"; 30 s total → timeout. Camera 640×480.
 - Multi-face copy: `"Có nhiều hơn một khuôn mặt — chỉ để một người trong khung"`; timeout-with-multi copy: `"Không nhận diện được: có nhiều hơn một khuôn mặt"`; timeout copy: `"Không nhận diện được, hãy thử lại"`; unknown copy: `"Không nhận ra"`.
 - UI copy is Vietnamese, matching existing pages. No new dependencies.

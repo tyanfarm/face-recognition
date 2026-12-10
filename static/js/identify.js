@@ -37,12 +37,15 @@ $("close").addEventListener("click", () => {
   clearTimeout(retryTimer);
   capture?.close();
   session = null;
+  $("start").disabled = false;
   $("multi").classList.add("hidden");
   $("capture-area").classList.add("hidden");
   $("placeholder").classList.remove("hidden");
 });
 
 async function startSession() {
+  clearTimeout(retryTimer);
+  $("start").disabled = true;
   $("again").classList.add("hidden");
   $("result").innerHTML = "";
   $("multi").classList.add("hidden");
@@ -56,6 +59,7 @@ async function startSession() {
   } catch (e) {
     $("guide").innerHTML = `<span class="error">Không mở được camera / MediaPipe: ${esc(e.message)}</span>`;
     $("again").classList.remove("hidden");
+    $("start").disabled = false;
     return;
   }
   session = newSession(performance.now());
@@ -80,17 +84,19 @@ function onFaces(n) {
 
 async function onFrames(blobs) {
   if (!session || session.outcome) return;
+  const id = session.id;
+  const current = () => session && session.id === id && !session.outcome; // phiên này còn chạy?
   $("guide").textContent = "Đang xử lý…" + attemptLabel();
   let resp;
   try {
     resp = await api.identify(blobs);
   } catch (e) {
-    finish(e.message);
+    if (current()) finish(e.message);
     return;
   }
-  if (!session) return; // đã tắt camera trong lúc chờ
+  if (!current()) return; // đã tắt camera hoặc bắt đầu phiên mới trong lúc chờ
   last = { resp, blobs };
-  session = onResult(session, resp, performance.now());
+  session = onResult(session, resp, performance.now(), id);
   if (session.outcome) { finish(); return; }
   if (resp.status === "rejected") $("guide").textContent = `${resp.message} — thử lại…`;
   retryTimer = setTimeout(() => { if (session && !session.outcome) capture.start(); }, SESSION.retryDelayMs);
@@ -111,6 +117,7 @@ function finish(errorMessage = null) {
   renderResult();
   renderRecent();
   $("again").classList.remove("hidden");
+  $("start").disabled = false;
 }
 
 function renderResult() {
