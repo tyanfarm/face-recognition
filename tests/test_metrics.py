@@ -61,3 +61,13 @@ def test_rejections_before_reenroll_are_stale():
     assert s["frr_e2e"][i] == 0.0
     s = compute_stats([R(10)], CUR, 0.4, 0.01)
     assert s["fta_genuine"] == 1.0
+
+
+def test_unlabeled_attempts_ignored():
+    cur = {1: 10}
+    lab = AttemptForStats(1, "scored", None, [ScoreEntry(1, 10, 0.8)], 10)
+    unl = [AttemptForStats(None, "scored", None, [ScoreEntry(1, 10, 0.9)], None, labeled=False),
+           AttemptForStats(None, "rejected", "NO_FACE", [], None, labeled=False)]
+    a, b = compute_stats([lab], cur, 0.4, 0.01), compute_stats([lab, *unl], cur, 0.4, 0.01)
+    assert b["n_unlabeled"] == 2 and a["n_unlabeled"] == 0
+    assert {k: v for k, v in a.items() if k != "n_unlabeled"} == {k: v for k, v in b.items() if k != "n_unlabeled"}
