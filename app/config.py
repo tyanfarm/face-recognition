@@ -19,6 +19,8 @@ class Settings:
     min_face_px: int = 80
     top_k_frames: int = 3
     min_good_frames: int = 2
+    identify_min_face_px: int = 40
+    identify_min_good_frames: int = 2
     max_images: int = 8
     det_size: int = 640
     providers: list[str] = field(

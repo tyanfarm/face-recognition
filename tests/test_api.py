@@ -15,12 +15,14 @@ class FakePipeline:
     def __init__(self):
         self._queue: list[ProcessResult] = []
         self.received: list[int] = []
+        self.profiles: list[str] = []
 
     def queue(self, r: ProcessResult) -> None:
         self._queue.append(r)
 
-    def process(self, images):
+    def process(self, images, profile="enroll"):
         self.received.append(len(images))
+        self.profiles.append(profile)
         return self._queue.pop(0)
 
     def info(self):

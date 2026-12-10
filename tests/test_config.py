@@ -23,3 +23,8 @@ def test_unknown_key_rejected(tmp_path):
     p.write_text("thresold = 0.3\n")
     with pytest.raises(ValueError):
         load_settings(p)
+
+
+def test_identify_defaults(tmp_path):
+    s = load_settings(tmp_path / "missing.toml")
+    assert (s.identify_min_face_px, s.identify_min_good_frames) == (40, 2)

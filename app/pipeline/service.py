@@ -32,8 +32,15 @@ class FacePipeline:
     def info(self) -> dict:
         return {"model_version": self.settings.model_version, "provider": self.embedder.provider}
 
-    def process(self, images: list[bytes]) -> ProcessResult:
+    def process(self, images: list[bytes], profile: str = "enroll") -> ProcessResult:
+        """profile: "enroll" (chặt) hoặc "identify" (mặt nhỏ hơn vẫn nhận)."""
         s = self.settings
+        if profile == "enroll":
+            min_face_px, min_good = s.min_face_px, s.min_good_frames
+        elif profile == "identify":
+            min_face_px, min_good = s.identify_min_face_px, s.identify_min_good_frames
+        else:
+            raise ValueError(f"profile không hợp lệ: {profile!r}")
         frames: list[FrameResult] = []
         pending: list[tuple[FrameResult, np.ndarray]] = []
         for i, data in enumerate(images):
@@ -41,7 +48,7 @@ class FacePipeline:
             if img is None:
                 frames.append(FrameResult(i, False, RejectCode.INVALID_IMAGE))
                 continue
-            code, det = check_detections(self.detector.detect(img, s.det_count_thresh), s)
+            code, det = check_detections(self.detector.detect(img, s.det_count_thresh), s, min_face_px)
             if code is not None:
                 frames.append(FrameResult(i, False, code))
                 continue
@@ -58,4 +65,4 @@ class FacePipeline:
                     fr.ok, fr.reason = False, RejectCode.LOW_QUALITY
                 else:
                     fr.embedding = (e / norm).astype(np.float32)
-        return ProcessResult(frames, aggregate(frames, s.top_k_frames, s.min_good_frames))
+        return ProcessResult(frames, aggregate(frames, s.top_k_frames, min_good))

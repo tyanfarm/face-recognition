@@ -8,8 +8,12 @@ from .detector import Detection
 from .types import AggregateResult, FrameResult, RejectCode
 
 
-def check_detections(dets: list[Detection], s: Settings) -> tuple[RejectCode | None, Detection | None]:
-    """dets: kết quả detector gọi với thresh = det_count_thresh (mọi mặt ≥ ngưỡng này đều được đếm)."""
+def check_detections(dets: list[Detection], s: Settings,
+                     min_face_px: int | None = None) -> tuple[RejectCode | None, Detection | None]:
+    """dets: kết quả detector gọi với thresh = det_count_thresh (mọi mặt ≥ ngưỡng này đều được đếm).
+
+    min_face_px: None → s.min_face_px (đăng ký); nhận diện truyền s.identify_min_face_px.
+    """
     counted = [d for d in dets if d.score >= s.det_count_thresh]
     if not counted:
         return RejectCode.NO_FACE, None
@@ -18,7 +22,7 @@ def check_detections(dets: list[Detection], s: Settings) -> tuple[RejectCode | N
     d = counted[0]
     if d.score < s.det_score_min:
         return RejectCode.NO_FACE, None
-    if float(d.bbox[2] - d.bbox[0]) < s.min_face_px:
+    if float(d.bbox[2] - d.bbox[0]) < (s.min_face_px if min_face_px is None else min_face_px):
         return RejectCode.FACE_TOO_SMALL, None
     return None, d
 

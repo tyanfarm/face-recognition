@@ -62,3 +62,10 @@ def test_frame_to_public_has_no_embedding():
     p = F(2, ok=False, reason=RejectCode.LOW_QUALITY, norm=5.0).to_public()
     assert p == {"index": 2, "accepted": False, "code": "LOW_QUALITY",
                  "message": "Ảnh chất lượng thấp (mờ/tối/nghiêng)", "det_score": None, "norm": 5.0}
+
+
+def test_identify_min_face_px_override():
+    assert check_detections([D(0.9, 50)], S)[0] == RejectCode.FACE_TOO_SMALL
+    code, d = check_detections([D(0.9, 50)], S, min_face_px=S.identify_min_face_px)
+    assert code is None and d is not None
+    assert check_detections([D(0.9, 35)], S, min_face_px=40)[0] == RejectCode.FACE_TOO_SMALL
