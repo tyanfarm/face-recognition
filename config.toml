@@ -1,0 +1,14 @@
+threshold = 0.4          # giá trị khởi điểm, chỉnh khi có dữ liệu
+min_norm = 15.0          # giá trị khởi điểm, chỉnh khi có dữ liệu
+det_score_min = 0.6
+det_count_thresh = 0.5
+min_face_px = 80
+top_k_frames = 3
+min_good_frames = 2
+max_images = 8
+det_size = 640
+providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+data_dir = "data"
+model_path = "models/adaface_ir101_wf12m.onnx"
+det_model_path = "models/det_10g.onnx"
+model_version = "adaface_ir101_wf12m@onnx-v1"

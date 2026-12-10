@@ -1,0 +1,25 @@
+[project]
+name = "face-recognition"
+version = "0.1.0"
+description = "Demo đánh giá độ chính xác nhận diện khuôn mặt (SCRFD + AdaFace IR-101)"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "numpy<2.3",
+    "opencv-python-headless",
+    "onnxruntime-gpu==1.23.*",
+    "tomli",
+]
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
+export = ["torch", "transformers==4.44.*", "omegaconf", "huggingface_hub", "onnx", "pyyaml"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["models: cần file model thật trong models/"]
