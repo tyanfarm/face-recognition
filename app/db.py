@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS attempts(
   reject_reason TEXT, query_embedding BLOB, query_norm REAL,
   top1_person_id INTEGER, top1_score REAL, scores_json TEXT,
   threshold_at_time REAL NOT NULL, image_path TEXT, excluded INTEGER NOT NULL DEFAULT 0,
-  label_template_id INTEGER);
+  label_template_id INTEGER, labeled INTEGER NOT NULL DEFAULT 1, templates_json TEXT);
 CREATE INDEX IF NOT EXISTS idx_templates_pm ON templates(person_id, model_version);
 CREATE INDEX IF NOT EXISTS idx_attempts_mv ON attempts(model_version);
 """
@@ -59,6 +59,10 @@ class Repo:
             cols = {r[1] for r in self._conn.execute("PRAGMA table_info(attempts)")}
             if "label_template_id" not in cols:  # DB tạo trước khi có cột này
                 self._conn.execute("ALTER TABLE attempts ADD COLUMN label_template_id INTEGER")
+            if "labeled" not in cols:  # dòng cũ đều đã được gắn nhãn lúc quét
+                self._conn.execute("ALTER TABLE attempts ADD COLUMN labeled INTEGER NOT NULL DEFAULT 1")
+            if "templates_json" not in cols:
+                self._conn.execute("ALTER TABLE attempts ADD COLUMN templates_json TEXT")
             self._conn.commit()
 
     def _exec(self, sql: str, params=()) -> sqlite3.Cursor:
@@ -118,15 +122,19 @@ class Repo:
                     reject_reason: str | None, query_embedding: np.ndarray | None, query_norm: float | None,
                     top1_person_id: int | None, top1_score: float | None, scores: list[ScoreEntry],
                     threshold_at_time: float, image_path: str | None,
-                    label_template_id: int | None = None) -> int:
+                    label_template_id: int | None = None, labeled: bool = True,
+                    templates: dict[int, int] | None = None) -> int:
+        """templates: ảnh chụp {person_id: template_id} hiện hành lúc quét (để gắn nhãn về sau)."""
+        templates_json = None if templates is None else json.dumps({str(k): int(v) for k, v in templates.items()})
         scores_json = json.dumps([{"person_id": e.person_id, "template_id": e.template_id, "score": e.score}
                                   for e in scores])
         return self._exec(
             "INSERT INTO attempts(created_at, model_version, true_person_id, status, reject_reason, "
             "query_embedding, query_norm, top1_person_id, top1_score, scores_json, threshold_at_time, image_path, "
-            "label_template_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "label_template_id, labeled, templates_json) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (_now(), model_version, true_person_id, status, reject_reason, _blob(query_embedding), query_norm,
-             top1_person_id, top1_score, scores_json, threshold_at_time, image_path, label_template_id)).lastrowid
+             top1_person_id, top1_score, scores_json, threshold_at_time, image_path, label_template_id,
+             int(bool(labeled)), templates_json)).lastrowid
 
     @staticmethod
     def _attempt_dict(r: sqlite3.Row) -> dict:
@@ -135,6 +143,9 @@ class Repo:
         d["scores"] = [ScoreEntry(int(s["person_id"]), int(s["template_id"]), float(s["score"]))
                        for s in json.loads(d.pop("scores_json") or "[]")]
         d["excluded"] = bool(d["excluded"])
+        d["labeled"] = bool(d["labeled"])
+        tj = d.pop("templates_json")
+        d["templates"] = None if tj is None else {int(k): int(v) for k, v in json.loads(tj).items()}
         return d
 
     def list_attempts(self, model_version: str) -> list[dict]:
@@ -145,8 +156,13 @@ class Repo:
         rows = self._all("SELECT * FROM attempts WHERE id = ?", (attempt_id,))
         return self._attempt_dict(rows[0]) if rows else None
 
-    def update_attempt(self, attempt_id: int, *, true_person_id=UNSET, excluded=UNSET) -> None:
+    def update_attempt(self, attempt_id: int, *, true_person_id=UNSET, excluded=UNSET, labeled=UNSET,
+                       label_template_id=UNSET) -> None:
         sets, params = [], []
+        if labeled is not UNSET:
+            sets.append("labeled = ?"); params.append(int(bool(labeled)))
+        if label_template_id is not UNSET:
+            sets.append("label_template_id = ?"); params.append(label_template_id)
         if true_person_id is not UNSET:
             sets.append("true_person_id = ?"); params.append(true_person_id)
         if excluded is not UNSET:
