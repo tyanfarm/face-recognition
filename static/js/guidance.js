@@ -1,0 +1,123 @@
+// Logic hướng dẫn đặt khuôn mặt — thuần, không đụng DOM (test bằng `node --test`).
+
+export const CFG = {
+  oval: { cx: 0.5, cy: 0.45, w: 0.45 }, // toạ độ chuẩn hoá theo khung hình (đã mirror)
+  maxOffset: 0.08,
+  minRatio: 0.70,
+  maxRatio: 1.05,
+  maxYaw: 15,
+  maxPitch: 15,
+  maxRoll: 10,
+  minBrightness: 70,
+  maxBrightness: 200,
+  minSharpness: 60, // giá trị khởi điểm: phương sai Laplacian trên crop mặt rộng 128 px
+  debounceMs: 400,
+  holdMs: 1000,
+  collectMs: 1500,
+  nFrames: 5,
+  minGap: 4,
+};
+
+export const MESSAGES = {
+  NO_FACE: "Đưa khuôn mặt vào khung",
+  MULTI: "Chỉ một người trong khung",
+  MOVE_LEFT: "Dịch sang trái",
+  MOVE_RIGHT: "Dịch sang phải",
+  MOVE_UP: "Dịch lên trên",
+  MOVE_DOWN: "Dịch xuống dưới",
+  FAR: "Đưa mặt lại gần hơn",
+  NEAR: "Lùi ra xa một chút",
+  POSE: "Nhìn thẳng vào camera",
+  DARK: "Thiếu sáng, hãy ra chỗ sáng hơn",
+  BRIGHT: "Quá sáng",
+  BLUR: "Giữ yên",
+  OK: "Giữ nguyên…",
+};
+
+const DEG = 180 / Math.PI;
+
+/** Ma trận 4×4 column-major (facialTransformationMatrixes của MediaPipe) → góc đầu (độ). */
+export function poseFromMatrix(m) {
+  return {
+    yaw: Math.atan2(-m[8], Math.hypot(m[9], m[10])) * DEG,
+    pitch: Math.atan2(m[9], m[10]) * DEG,
+    roll: Math.atan2(m[4], m[0]) * DEG,
+  };
+}
+
+/** Landmark chuẩn hoá 0–1 → bbox {x1,y1,x2,y2}. */
+export function boxFromLandmarks(lms) {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of lms) {
+    if (p.x < x1) x1 = p.x;
+    if (p.x > x2) x2 = p.x;
+    if (p.y < y1) y1 = p.y;
+    if (p.y > y2) y2 = p.y;
+  }
+  return { x1, y1, x2, y2 };
+}
+
+/**
+ * Đánh giá một khung hình, trả mã hướng dẫn ưu tiên cao nhất.
+ * mirror=true: video hiển thị dạng gương, nên lật trục x trước khi so với oval
+ * để "trái/phải" khớp với hình người dùng nhìn thấy.
+ */
+export function evaluate({ faces, brightness, sharpness }, cfg = CFG, mirror = true) {
+  if (!faces || faces.length === 0) return { code: "NO_FACE" };
+  if (faces.length > 1) return { code: "MULTI" };
+  const { box, pose } = faces[0];
+  const x1 = mirror ? 1 - box.x2 : box.x1;
+  const x2 = mirror ? 1 - box.x1 : box.x2;
+  const dx = (x1 + x2) / 2 - cfg.oval.cx;
+  const dy = (box.y1 + box.y2) / 2 - cfg.oval.cy;
+  if (Math.abs(dx) > cfg.maxOffset || Math.abs(dy) > cfg.maxOffset) {
+    if (Math.abs(dx) >= Math.abs(dy)) return { code: dx > 0 ? "MOVE_LEFT" : "MOVE_RIGHT" };
+    return { code: dy > 0 ? "MOVE_UP" : "MOVE_DOWN" };
+  }
+  const ratio = (x2 - x1) / cfg.oval.w;
+  if (ratio < cfg.minRatio) return { code: "FAR" };
+  if (ratio > cfg.maxRatio) return { code: "NEAR" };
+  if (pose && (Math.abs(pose.yaw) > cfg.maxYaw || Math.abs(pose.pitch) > cfg.maxPitch ||
+               Math.abs(pose.roll) > cfg.maxRoll)) return { code: "POSE" };
+  if (brightness != null && brightness < cfg.minBrightness) return { code: "DARK" };
+  if (brightness != null && brightness > cfg.maxBrightness) return { code: "BRIGHT" };
+  if (sharpness != null && sharpness < cfg.minSharpness) return { code: "BLUR" };
+  return { code: "OK" };
+}
+
+/** Chỉ đổi mã hiển thị khi mã mới giữ liên tục ≥ ms (mã đầu tiên hiện ngay). */
+export class Debouncer {
+  constructor(ms) { this.ms = ms; this.shown = null; this.cand = null; this.since = 0; }
+  update(code, now) {
+    if (this.shown === null || code === this.shown) {
+      this.shown = code;
+      this.cand = null;
+      return this.shown;
+    }
+    if (code !== this.cand) { this.cand = code; this.since = now; }
+    if (now - this.since >= this.ms) { this.shown = code; this.cand = null; }
+    return this.shown;
+  }
+  reset() { this.shown = null; this.cand = null; }
+}
+
+/** Tiến độ 0..1 của thời gian đạt OK liên tục; mất OK → về 0. */
+export class HoldTimer {
+  constructor(ms) { this.ms = ms; this.start = null; }
+  update(isOk, now) {
+    if (!isOk) { this.start = null; return 0; }
+    if (this.start === null) this.start = now;
+    return Math.min(1, (now - this.start) / this.ms);
+  }
+  reset() { this.start = null; }
+}
+
+/** Chọn tối đa k ứng viên điểm cao nhất, cách nhau ≥ minGap (theo idx); trả về theo idx tăng. */
+export function selectFrames(cands, k, minGap) {
+  const chosen = [];
+  for (const c of [...cands].sort((a, b) => b.score - a.score)) {
+    if (chosen.length >= k) break;
+    if (chosen.every(s => Math.abs(s.idx - c.idx) >= minGap)) chosen.push(c);
+  }
+  return chosen.sort((a, b) => a.idx - b.idx);
+}
