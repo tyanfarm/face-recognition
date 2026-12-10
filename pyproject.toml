@@ -15,7 +15,7 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest", "httpx"]
-export = ["torch", "transformers==4.44.*", "omegaconf", "huggingface_hub", "onnx", "pyyaml"]
+export = ["torch", "torchvision", "transformers==4.44.*", "omegaconf", "huggingface_hub", "onnx", "pyyaml", "fvcore", "safetensors"]
 
 [tool.uv]
 package = false
