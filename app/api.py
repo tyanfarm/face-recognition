@@ -1,0 +1,204 @@
+"""REST API + phục vụ trang tĩnh."""
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from pathlib import Path
+
+from fastapi import Body, FastAPI, File, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from .config import Settings
+from .db import Repo
+from .matcher import ScoreEntry, score_all
+from .metrics import AttemptForStats, compute_stats
+from .pipeline.types import MESSAGES, ProcessResult, RejectCode
+
+
+def err(status: int, code: RejectCode, **extra) -> JSONResponse:
+    return JSONResponse({"code": code.value, "message": MESSAGES[code], **extra}, status_code=status)
+
+
+def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
+    if pipeline is None:
+        from .pipeline.service import FacePipeline
+        pipeline = FacePipeline(settings)
+    if repo is None:
+        repo = Repo(settings.data_dir / "app.db")
+    images_root = (settings.data_dir / "images").resolve()
+    images_root.mkdir(parents=True, exist_ok=True)
+    mv = settings.model_version
+
+    app = FastAPI(title="Face recognition eval")
+    app.state.pipeline, app.state.repo = pipeline, repo
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, exc: RequestValidationError):
+        return JSONResponse({"code": "INVALID_REQUEST", "message": "Yêu cầu không hợp lệ",
+                             "detail": exc.errors()}, status_code=422)
+
+    # ---------- helpers ----------
+    def save_image(rel: str, data: bytes) -> str:
+        p = images_root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        return rel
+
+    async def read_images(images: list[UploadFile] | None) -> list[bytes] | JSONResponse:
+        images = images or []
+        if not images:
+            return err(422, RejectCode.NOT_ENOUGH_GOOD_FRAMES)
+        if len(images) > settings.max_images:
+            return err(422, RejectCode.TOO_MANY_IMAGES)
+        return [await f.read() for f in images]
+
+    def names() -> dict[int, str]:
+        return {p["id"]: p["name"] for p in repo.list_persons(mv)}
+
+    def top5(scores: list[ScoreEntry], name_of: dict[int, str]) -> list[dict]:
+        return [{"person_id": e.person_id, "name": name_of.get(e.person_id), "score": e.score} for e in scores[:5]]
+
+    def is_stale(a: dict, cur: dict[int, int]) -> bool:
+        pid = a["true_person_id"]
+        if pid is None:
+            return False
+        if a["status"] == "rejected":
+            return pid not in cur
+        return not any(e.person_id == pid and cur.get(pid) == e.template_id for e in a["scores"])
+
+    def public_frames(r: ProcessResult) -> list[dict]:
+        return [f.to_public() for f in r.frames]
+
+    # ---------- routes ----------
+    @app.get("/api/health")
+    def health():
+        return {**pipeline.info(), "threshold": settings.threshold}
+
+    @app.get("/api/persons")
+    def list_persons():
+        return [{**p, "enrolled": p["template_id"] is not None} for p in repo.list_persons(mv)]
+
+    @app.post("/api/persons", status_code=201)
+    def create_person(body: dict = Body(...)):
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+            return err(422, RejectCode.INVALID_NAME)
+        try:
+            pid = repo.create_person(name)
+        except sqlite3.IntegrityError:
+            return err(409, RejectCode.NAME_TAKEN)
+        return {"id": pid, "name": name.strip()}
+
+    @app.delete("/api/persons/{person_id}", status_code=204)
+    def delete_person(person_id: int):
+        if repo.get_person(person_id) is None:
+            return err(404, RejectCode.PERSON_NOT_FOUND)
+        for rel in repo.delete_person(person_id):
+            (images_root / rel).unlink(missing_ok=True)
+        return Response(status_code=204)
+
+    @app.post("/api/persons/{person_id}/enroll")
+    async def enroll(person_id: int, images: list[UploadFile] | None = File(None)):
+        if repo.get_person(person_id) is None:
+            return err(404, RejectCode.PERSON_NOT_FOUND)
+        data = await read_images(images)
+        if isinstance(data, JSONResponse):
+            return data
+        result: ProcessResult = await run_in_threadpool(pipeline.process, data)
+        batch = uuid.uuid4().hex
+        for f, raw in zip(result.frames, data):
+            rel = save_image(f"enroll/{person_id}/{batch}_{f.index}.jpg", raw)
+            repo.add_enroll_frame(person_id, rel, f.ok, f.reason.value if f.reason else None, f.norm, f.det_score)
+        agg = result.aggregate
+        if not agg.ok:
+            return err(422, agg.reason, frames=public_frames(result))
+        tid = repo.save_template(person_id, mv, agg.vector, len(agg.used_indices))
+        return {"saved": True, "template_id": tid, "frames": public_frames(result)}
+
+    @app.post("/api/identify")
+    async def identify(images: list[UploadFile] | None = File(None), true_person_id: str = Form("")):
+        cur = repo.current_templates(mv)
+        label: int | None = None
+        if true_person_id.strip():
+            try:
+                label = int(true_person_id)
+            except ValueError:
+                return err(400, RejectCode.INVALID_LABEL)
+            if label not in cur:
+                return err(400, RejectCode.INVALID_LABEL)
+        data = await read_images(images)
+        if isinstance(data, JSONResponse):
+            return data
+        result: ProcessResult = await run_in_threadpool(pipeline.process, data)
+        agg = result.aggregate
+        best = agg.best_index if agg.best_index is not None and agg.best_index < len(data) else 0
+        image_path = save_image(f"attempts/{uuid.uuid4().hex}.jpg", data[best])
+        common = dict(model_version=mv, true_person_id=label, threshold_at_time=settings.threshold,
+                      image_path=image_path)
+        if not agg.ok:
+            aid = repo.add_attempt(**common, status="rejected", reject_reason=agg.reason.value,
+                                   query_embedding=None, query_norm=agg.norm, top1_person_id=None,
+                                   top1_score=None, scores=[])
+            return {"attempt_id": aid, "status": "rejected", "code": agg.reason.value,
+                    "message": MESSAGES[agg.reason], "frames": public_frames(result)}
+        scores = score_all(agg.vector, cur)
+        top = scores[0] if scores else None
+        aid = repo.add_attempt(**common, status="scored", reject_reason=None, query_embedding=agg.vector,
+                               query_norm=agg.norm, top1_person_id=top.person_id if top else None,
+                               top1_score=top.score if top else None, scores=scores)
+        matched = top.person_id if top and top.score >= settings.threshold else None
+        return {"attempt_id": aid, "status": "scored", "query_norm": agg.norm, "threshold": settings.threshold,
+                "top5": top5(scores, names()), "matched_person_id": matched,
+                "correct": matched == label, "frames": public_frames(result)}
+
+    @app.get("/api/attempts")
+    def list_attempts():
+        cur = {pid: tid for pid, (tid, _) in repo.current_templates(mv).items()}
+        name_of = names()
+        out = []
+        for a in repo.list_attempts(mv):
+            scores = a.pop("scores")
+            out.append({**a, "true_person_name": name_of.get(a["true_person_id"]),
+                        "top5": top5(scores, name_of),
+                        "candidate_ids": [e.person_id for e in scores],
+                        "stale": is_stale({**a, "scores": scores}, cur)})
+        return out
+
+    @app.patch("/api/attempts/{attempt_id}")
+    def patch_attempt(attempt_id: int, body: dict = Body(...)):
+        a = repo.get_attempt(attempt_id)
+        if a is None:
+            return JSONResponse({"code": "NOT_FOUND", "message": "Không tìm thấy lần quét"}, status_code=404)
+        kw = {}
+        if "true_person_id" in body:
+            pid = body["true_person_id"]
+            if pid is not None and (not isinstance(pid, int) or pid not in {e.person_id for e in a["scores"]}):
+                return err(400, RejectCode.INVALID_LABEL)
+            kw["true_person_id"] = pid
+        if "excluded" in body:
+            kw["excluded"] = bool(body["excluded"])
+        repo.update_attempt(attempt_id, **kw)
+        a = repo.get_attempt(attempt_id)
+        return {"id": a["id"], "true_person_id": a["true_person_id"], "excluded": a["excluded"]}
+
+    @app.get("/api/stats")
+    def stats(target_far: float = 0.01, threshold: float | None = None):
+        cur = {pid: tid for pid, (tid, _) in repo.current_templates(mv).items()}
+        atts = [AttemptForStats(a["true_person_id"], a["status"], a["reject_reason"], a["scores"])
+                for a in repo.list_attempts(mv) if not a["excluded"]]
+        return compute_stats(atts, cur, settings.threshold if threshold is None else threshold, target_far)
+
+    @app.get("/api/images/{path:path}")
+    def image(path: str):
+        p = (images_root / path).resolve()
+        if not p.is_relative_to(images_root) or not p.is_file():
+            return JSONResponse({"code": "NOT_FOUND", "message": "Không tìm thấy ảnh"}, status_code=404)
+        return FileResponse(p)
+
+    static_dir = settings.root / "static"
+    if static_dir.is_dir():
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+    return app
