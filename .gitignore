@@ -1,0 +1,9 @@
+data/
+models/
+static/vendor/
+tests/assets/
+.venv/
+__pycache__/
+*.db
+.superpowers/
+.pytest_cache/
