@@ -15,6 +15,7 @@ from .config import Settings
 from .db import Repo
 from .matcher import ScoreEntry, score_all
 from .metrics import AttemptForStats, compute_stats
+from .pipeline.quality import main_reject_reason
 from .pipeline.types import MESSAGES, ProcessResult, RejectCode
 
 
@@ -139,11 +140,14 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         common = dict(model_version=mv, true_person_id=label, threshold_at_time=settings.threshold,
                       image_path=image_path, label_template_id=cur[label][0] if label is not None else None)
         if not agg.ok:
-            aid = repo.add_attempt(**common, status="rejected", reject_reason=agg.reason.value,
+            # Lưu lý do chính theo từng frame (NO_FACE, LOW_QUALITY…) để thống kê FTA theo lý do có ý nghĩa.
+            main = main_reject_reason(result.frames, agg.reason)
+            aid = repo.add_attempt(**common, status="rejected", reject_reason=main.value,
                                    query_embedding=None, query_norm=agg.norm, top1_person_id=None,
                                    top1_score=None, scores=[])
             return {"attempt_id": aid, "status": "rejected", "code": agg.reason.value,
-                    "message": MESSAGES[agg.reason], "frames": public_frames(result)}
+                    "message": f"{MESSAGES[agg.reason]} ({MESSAGES[main]})" if main != agg.reason else MESSAGES[agg.reason],
+                    "main_reason": main.value, "frames": public_frames(result)}
         scores = score_all(agg.vector, cur)
         top = scores[0] if scores else None
         aid = repo.add_attempt(**common, status="scored", reject_reason=None, query_embedding=agg.vector,

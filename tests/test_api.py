@@ -195,3 +195,14 @@ def test_rejection_before_reenroll_becomes_stale(client, fake):
     s = client.get("/api/stats").json()
     assert s["fta_genuine"] is None and s["stale_attempts"] == 1
     assert client.get("/api/attempts").json()[0]["stale"] is True
+
+
+def test_fta_breakdown_uses_frame_reasons(client, fake):
+    frames = [FrameResult(0, False, RejectCode.LOW_QUALITY, 0.9, 8.0)] + \
+             [FrameResult(i, False, RejectCode.NO_FACE) for i in (1, 2)] + \
+             [FrameResult(i, False, RejectCode.LOW_QUALITY, 0.9, 9.0) for i in (3, 4)]
+    fake.queue(ProcessResult(frames, AggregateResult(False, RejectCode.NOT_ENOUGH_GOOD_FRAMES, None, [], 0, None)))
+    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": ""}).json()
+    assert r["code"] == "NOT_ENOUGH_GOOD_FRAMES" and r["main_reason"] == "LOW_QUALITY"
+    assert client.get("/api/stats").json()["fta_by_reason"] == {"LOW_QUALITY": 1}
+    assert client.get("/api/attempts").json()[0]["reject_reason"] == "LOW_QUALITY"

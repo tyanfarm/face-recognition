@@ -34,3 +34,11 @@ def aggregate(frames: list[FrameResult], top_k: int, min_good: int) -> Aggregate
     v = np.mean([f.embedding for f in used], axis=0)
     v = (v / np.linalg.norm(v)).astype(np.float32)
     return AggregateResult(True, None, v, [f.index for f in used], best_index, float(best.norm))
+
+
+def main_reject_reason(frames: list[FrameResult], fallback: RejectCode) -> RejectCode:
+    """Lý do bị loại phổ biến nhất trong các frame (hoà → lý do xuất hiện trước); không có → fallback."""
+    reasons = [f.reason for f in frames if not f.ok and f.reason is not None]
+    if not reasons:
+        return fallback
+    return max(dict.fromkeys(reasons), key=reasons.count)
