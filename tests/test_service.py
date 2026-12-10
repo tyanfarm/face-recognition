@@ -54,6 +54,21 @@ def test_identify_profile_accepts_smaller_face():
     assert p.process([jpeg_bytes()] * 5, profile="identify").aggregate.ok
 
 
+class TwoFaceDetector(FakeDetector):
+    """Mặt chính 260 px + một mặt nền nhỏ (60 px) điểm cao hơn."""
+
+    def detect(self, img, thresh):
+        main = super().detect(img, thresh)[0]
+        bg = Detection(np.array([10, 10, 70, 70], np.float32), main.kps.copy(), 0.95)
+        return [bg, main]
+
+
+def test_identify_profile_ignores_background_face():
+    p = FacePipeline.from_parts(Settings(), TwoFaceDetector(), FakeEmbedder([30] * 10))
+    assert p.process([jpeg_bytes()] * 5).aggregate.ok is False
+    assert p.process([jpeg_bytes()] * 5, profile="identify").aggregate.ok
+
+
 def test_unknown_profile_raises():
     with pytest.raises(ValueError):
         make_pipeline(norms=[30]).process([jpeg_bytes()], profile="x")

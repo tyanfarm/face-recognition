@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   CFG, MESSAGES, evaluate, Debouncer, HoldTimer, selectFrames, poseFromMatrix, boxFromLandmarks,
-  LOOSE, LOOSE_MESSAGES, evaluateLoose,
+  LOOSE, LOOSE_MESSAGES, evaluateLoose, foregroundFaces,
 } from "../static/js/guidance.js";
 
 const face = (cx, cy, w, pose = { yaw: 0, pitch: 0, roll: 0 }) =>
@@ -93,7 +93,7 @@ test("loose: off-centre and moderate turn are OK", () => {
 
 test("loose: priorities", () => {
   assert.equal(evaluateLoose({ faces: [], ...ok }).code, "NO_FACE");
-  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3), face(.2, .2, .1)], ...ok }).code, "MULTI");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3), face(.2, .2, .25)], ...ok }).code, "MULTI");
   assert.equal(evaluateLoose({ faces: [face(.05, .5, .2)], ...ok }).code, "EDGE");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .05)], ...ok }).code, "FAR");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .3, { yaw: 35, pitch: 0, roll: 0 })], ...ok }).code, "POSE");
@@ -115,4 +115,13 @@ test("strict evaluate unchanged for the same off-centre face", () => {
 test("loose: seated ~1.5 m away (face ≈ 8% of frame width) is OK", () => {
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .08)], ...ok }).code, "OK");
   assert.equal(evaluateLoose({ faces: [face(.5, .5, .06)], ...ok }).code, "FAR");
+});
+
+test("loose: much smaller background face is ignored; comparable second face is MULTI", () => {
+  const me = face(.5, .5, .24), behind = face(.85, .45, .09), beside = face(.15, .5, .2);
+  assert.equal(evaluateLoose({ faces: [behind, me], ...ok }).code, "OK");
+  assert.equal(evaluateLoose({ faces: [me, beside], ...ok }).code, "MULTI");
+  assert.deepEqual(foregroundFaces([behind, me]), [me]);
+  assert.equal(foregroundFaces([me, beside]).length, 2);
+  assert.equal(LOOSE.backgroundRatio, 0.6);
 });

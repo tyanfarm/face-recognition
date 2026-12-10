@@ -23,6 +23,10 @@ name or "unknown".
 ## Non-goals
 
 - More than one face in frame: not searched; nothing is sent (see the multi-face notice below).
+  **Background faces don't count** (added after first real-camera test, where a colleague behind the user got
+  every attempt rejected): for identify only, a face narrower than `identify_background_ratio = 0.6` × the widest
+  face is treated as background and ignored, on both server (SCRFD) and client (MediaPipe, `numFaces: 4`).
+  Only a comparably sized second face counts as "more than one face". Enroll keeps counting every face.
 - Always-on monitoring of a room, multiple people, long-range (> ~2 m) recognition, liveness / anti-spoofing.
 - Changing the registration flow or its strict checks.
 - Session-level statistics (stats stay per attempt).

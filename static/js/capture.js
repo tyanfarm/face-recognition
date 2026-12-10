@@ -3,7 +3,7 @@
 import { FilesetResolver, FaceLandmarker } from "/vendor/tasks-vision/vision_bundle.mjs";
 import {
   CFG, MESSAGES, evaluate, Debouncer, HoldTimer, selectFrames, poseFromMatrix, boxFromLandmarks,
-  LOOSE, LOOSE_MESSAGES, evaluateLoose,
+  LOOSE, LOOSE_MESSAGES, evaluateLoose, foregroundFaces,
 } from "./guidance.js";
 
 const PROC_INTERVAL_MS = 1000 / 15; // xử lý tối đa ~15 fps
@@ -16,7 +16,7 @@ async function createLandmarker() {
   const fileset = await FilesetResolver.forVisionTasks("/vendor/tasks-vision/wasm");
   const base = {
     runningMode: "VIDEO",
-    numFaces: 2,
+    numFaces: 4, // đủ để thấy cả người phía sau (nhận diện bỏ qua mặt nền nhỏ)
     outputFacialTransformationMatrixes: true,
   };
   for (const delegate of ["GPU", "CPU"]) {
@@ -134,8 +134,13 @@ export class FaceCapture {
       pose: mats[i] ? poseFromMatrix(mats[i].data) : null,
     }));
     let brightness = null, sharpness = null;
+    if (this.mode === "identify") {
+      const fg = foregroundFaces(faces);
+      if (fg.length === 1) ({ brightness, sharpness } = this._measureFace(fg[0].box));
+      this._processLoose(now, fg, faces.length - fg.length, brightness, sharpness);
+      return;
+    }
     if (faces.length === 1) ({ brightness, sharpness } = this._measureFace(faces[0].box));
-    if (this.mode === "identify") { this._processLoose(now, faces, brightness, sharpness); return; }
     const code = evaluate({ faces, brightness, sharpness }).code;
     const shown = this.debouncer.update(code, now);
     const idx = this.procIdx++;
@@ -181,9 +186,14 @@ export class FaceCapture {
   }
 
   /** Chế độ nhận diện: settle (mặt hợp lệ liên tục settleMs) → collect (collectMs) → gửi. Nhiều mặt → huỷ ngay. */
-  _processLoose(now, faces, brightness, sharpness) {
+  /** faces: chỉ mặt tiền cảnh (đã bỏ mặt nền), lớn nhất trước; nBackground: số mặt nền đã bỏ (để log). */
+  _processLoose(now, faces, nBackground, brightness, sharpness) {
     const code = evaluateLoose({ faces, brightness, sharpness }).code;
     const idx = this.procIdx++;
+    if (nBackground && now - this.lastLog > 1000) {
+      this.lastLog = now;
+      console.debug(`[capture] bỏ qua ${nBackground} mặt nền`);
+    }
     this.onFaces(faces.length);
     if (this.state === "idle") return; // onFaces có thể đã kết thúc phiên
     this._drawBoxes(faces, code);

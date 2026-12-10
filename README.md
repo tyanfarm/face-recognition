@@ -63,7 +63,8 @@ Trang **Đăng ký**:
 Trang **Nhận diện**:
 
 - Ngồi lệch khung, xa hơn một chút hoặc quay đầu khoảng 20° → vẫn nhận ra, không có oval hay yêu cầu dịch chuyển.
-- Người thứ hai vào khung → khung đỏ quanh cả hai mặt và thanh cảnh báo; DevTools → Network không có request `/api/identify` khi có 2 mặt; người kia rời đi → tiếp tục.
+- Người ngồi phía sau (mặt nhỏ hơn 0.6 lần mặt chính, `identify_background_ratio`) bị bỏ qua, vẫn nhận diện bình thường.
+- Người thứ hai ngồi cạnh, cùng khoảng cách → khung đỏ quanh cả hai mặt và thanh cảnh báo; DevTools → Network không có request `/api/identify` khi có 2 mặt; người kia rời đi → tiếp tục.
 - Người chưa đăng ký → "Không nhận ra" sau 3 lần gửi có điểm (3 request).
 - Che camera 30 giây → "Không nhận diện được, hãy thử lại"; nếu lúc hết giờ có 2 mặt → "Không nhận diện được: có nhiều hơn một khuôn mặt".
 - Trang Đăng ký vẫn như cũ (oval, hướng dẫn chặt).

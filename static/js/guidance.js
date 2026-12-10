@@ -125,6 +125,7 @@ export function selectFrames(cands, k, minGap) {
 // ---------- Chế độ nhận diện: kiểm tra lỏng, không oval, không yêu cầu căn vị trí ----------
 
 export const LOOSE = {
+  backgroundRatio: 0.6, // mặt hẹp hơn 0.6 × mặt lớn nhất = người phía sau, bỏ qua (khớp server)
   minWidth: 0.07, // bề rộng mặt / bề rộng khung hình (~45 px ở 640 px, ngồi tới ~1.5 m; server chặn ở 40 px)
   maxYaw: 30,
   maxPitch: 25,
@@ -151,9 +152,18 @@ export const LOOSE_MESSAGES = {
   OK: "Đang nhận diện…",
 };
 
+/** Bỏ các mặt nền (hẹp hơn backgroundRatio × mặt lớn nhất); trả về theo bề rộng giảm dần. */
+export function foregroundFaces(faces, ratio = LOOSE.backgroundRatio) {
+  if (!faces || faces.length === 0) return [];
+  const w = f => f.box.x2 - f.box.x1;
+  const widest = Math.max(...faces.map(w));
+  return faces.filter(f => w(f) >= ratio * widest).sort((a, b) => w(b) - w(a));
+}
+
 /** Đánh giá lỏng cho nhận diện: mặt ở đâu trong khung cũng được, miễn đủ lớn, đủ thẳng, đủ sáng, đủ nét. */
-export function evaluateLoose({ faces, brightness, sharpness }, cfg = LOOSE) {
-  if (!faces || faces.length === 0) return { code: "NO_FACE" };
+export function evaluateLoose({ faces: all, brightness, sharpness }, cfg = LOOSE) {
+  const faces = foregroundFaces(all, cfg.backgroundRatio);
+  if (faces.length === 0) return { code: "NO_FACE" };
   if (faces.length > 1) return { code: "MULTI" };
   const { box, pose } = faces[0];
   if (box.x1 < 0 || box.y1 < 0 || box.x2 > 1 || box.y2 > 1) return { code: "EDGE" };
