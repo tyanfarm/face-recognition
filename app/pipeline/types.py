@@ -1,7 +1,10 @@
 """Kiểu dữ liệu và mã lỗi dùng chung của pipeline."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from enum import Enum
+
+import numpy as np
 
 
 class RejectCode(str, Enum):
@@ -31,3 +34,39 @@ MESSAGES: dict[RejectCode, str] = {
     RejectCode.INVALID_NAME: "Tên không hợp lệ",
     RejectCode.TOO_MANY_IMAGES: "Quá nhiều ảnh",
 }
+
+
+@dataclass
+class FrameResult:
+    index: int
+    ok: bool
+    reason: RejectCode | None = None
+    det_score: float | None = None
+    norm: float | None = None
+    embedding: np.ndarray | None = None  # đã L2-normalize
+
+    def to_public(self) -> dict:
+        return {
+            "index": self.index,
+            "accepted": self.ok,
+            "code": self.reason.value if self.reason else None,
+            "message": MESSAGES[self.reason] if self.reason else None,
+            "det_score": None if self.det_score is None else float(self.det_score),
+            "norm": None if self.norm is None else float(self.norm),
+        }
+
+
+@dataclass
+class AggregateResult:
+    ok: bool
+    reason: RejectCode | None
+    vector: np.ndarray | None
+    used_indices: list[int] = field(default_factory=list)
+    best_index: int | None = None
+    norm: float | None = None  # norm của frame tốt nhất
+
+
+@dataclass
+class ProcessResult:
+    frames: list[FrameResult]
+    aggregate: AggregateResult

@@ -1,0 +1,36 @@
+"""Cổng chất lượng từng frame và gộp nhiều frame thành một vector."""
+from __future__ import annotations
+
+import numpy as np
+
+from ..config import Settings
+from .detector import Detection
+from .types import AggregateResult, FrameResult, RejectCode
+
+
+def check_detections(dets: list[Detection], s: Settings) -> tuple[RejectCode | None, Detection | None]:
+    """dets: kết quả detector gọi với thresh = det_count_thresh (mọi mặt ≥ ngưỡng này đều được đếm)."""
+    counted = [d for d in dets if d.score >= s.det_count_thresh]
+    if not counted:
+        return RejectCode.NO_FACE, None
+    if len(counted) > 1:
+        return RejectCode.MULTIPLE_FACES, None
+    d = counted[0]
+    if d.score < s.det_score_min:
+        return RejectCode.NO_FACE, None
+    if float(d.bbox[2] - d.bbox[0]) < s.min_face_px:
+        return RejectCode.FACE_TOO_SMALL, None
+    return None, d
+
+
+def aggregate(frames: list[FrameResult], top_k: int, min_good: int) -> AggregateResult:
+    good = sorted((f for f in frames if f.ok), key=lambda f: f.norm, reverse=True)
+    best = good[0] if good else None
+    best_index = best.index if best else 0
+    if len(good) < min_good:
+        return AggregateResult(False, RejectCode.NOT_ENOUGH_GOOD_FRAMES, None, [], best_index,
+                               None if best is None else float(best.norm))
+    used = good[:top_k]
+    v = np.mean([f.embedding for f in used], axis=0)
+    v = (v / np.linalg.norm(v)).astype(np.float32)
+    return AggregateResult(True, None, v, [f.index for f in used], best_index, float(best.norm))
