@@ -1,1 +1,32 @@
-<!doctype html><meta charset="utf-8"><title>Face recognition eval</title><p>placeholder</p>
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Face Recognition Eval</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<header></header>
+<main>
+  <div class="card">
+    <h2>Demo đánh giá độ chính xác nhận diện khuôn mặt</h2>
+    <p class="muted">SCRFD-10G (phát hiện) + AdaFace IR-101 WebFace12M (nhận diện). Hướng dẫn đặt mặt chạy bằng MediaPipe trên trình duyệt.</p>
+    <ol>
+      <li><a href="/enroll.html">Đăng ký</a>: tạo người, quét khuôn mặt để lưu template.</li>
+      <li><a href="/identify.html">Nhận diện</a>: chọn người đang test (hoặc "Người lạ"), quét nhiều lần ở nhiều điều kiện.</li>
+      <li><a href="/stats.html">Thống kê</a>: FAR / FRR / EER / FTA, histogram điểm, sửa nhãn log.</li>
+    </ol>
+    <p id="health" class="muted">Đang kiểm tra server…</p>
+  </div>
+</main>
+<script type="module">
+  import { getHealth } from "/js/api.js";
+  import { nav, esc } from "/js/ui.js";
+  nav("index.html");
+  const el = document.getElementById("health");
+  getHealth()
+    .then(h => { el.innerHTML = `Model: <b>${esc(h.model_version)}</b> · Provider: <b>${esc(h.provider)}</b> · Ngưỡng mặc định: <b>${h.threshold}</b>`; })
+    .catch(e => { el.innerHTML = `<span class="error">${esc(e.message)}</span>`; });
+</script>
+</body>
+</html>
