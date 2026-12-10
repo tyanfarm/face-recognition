@@ -5,42 +5,44 @@ import { esc, nav, renderFrames } from "./ui.js";
 nav("enroll.html");
 
 const $ = id => document.getElementById(id);
-let current = null; // người đang đăng ký {id, name}
+let current = null; // người đang đăng ký {id: user_id, name}
 let capture = null;
 
-async function loadPersons() {
-  const persons = await api.getPersons();
-  $("persons").innerHTML = persons.length ? persons.map(p => `<tr>
+async function loadUsers() {
+  const users = await api.getUsers();
+  $("users").innerHTML = users.length ? users.map(p => `<tr>
+      <td><code>${esc(p.user_id)}</code></td>
       <td>${esc(p.name)}</td>
       <td>${p.enrolled ? '<span class="badge ok">Đã đăng ký</span>' : '<span class="badge warn">Chưa đăng ký</span>'}</td>
       <td><div class="row nowrap">
-        <button data-act="enroll" data-id="${p.id}" data-name="${esc(p.name)}">${p.enrolled ? "Đăng ký lại" : "Đăng ký"}</button>
-        <button class="danger" data-act="delete" data-id="${p.id}" data-name="${esc(p.name)}">Xoá</button>
+        <button data-act="enroll" data-id="${esc(p.user_id)}" data-name="${esc(p.name)}">${p.enrolled ? "Đăng ký lại" : "Đăng ký"}</button>
+        <button class="danger" data-act="delete" data-id="${esc(p.user_id)}" data-name="${esc(p.name)}">Xoá</button>
       </div></td></tr>`).join("")
-    : '<tr><td colspan="3" class="muted">Chưa có ai</td></tr>';
+    : '<tr><td colspan="4" class="muted">Chưa có ai</td></tr>';
 }
 
 $("create").addEventListener("submit", async ev => {
   ev.preventDefault();
   $("create-msg").textContent = "";
   try {
-    await api.createPerson($("name").value);
+    await api.createUser($("user-id").value.trim(), $("name").value.trim());
+    $("user-id").value = "";
     $("name").value = "";
-    await loadPersons();
+    await loadUsers();
   } catch (e) {
     $("create-msg").textContent = e.message;
   }
 });
 
-$("persons").addEventListener("click", async ev => {
+$("users").addEventListener("click", async ev => {
   const b = ev.target.closest("button");
   if (!b) return;
-  const id = Number(b.dataset.id), name = b.dataset.name;
+  const id = b.dataset.id, name = b.dataset.name;
   if (b.dataset.act === "delete") {
     if (!confirm(`Xoá "${name}"? Template và ảnh đăng ký sẽ bị xoá; log nhận diện của người này bị loại khỏi thống kê.`)) return;
-    try { await api.deletePerson(id); } catch (e) { alert(e.message); }
+    try { await api.deleteUser(id); } catch (e) { alert(e.message); }
     if (current?.id === id) closeCapture();
-    await loadPersons();
+    await loadUsers();
   } else {
     current = { id, name };
     await openCapture();
@@ -74,13 +76,13 @@ function startScan() {
 
 async function onFrames(blobs) {
   $("guide").textContent = "Đang xử lý…";
-  const person = current;
+  const user = current;
   try {
-    const r = await api.enroll(person.id, blobs);
-    $("guide").innerHTML = `<span class="ok">Đã lưu template cho ${esc(person.name)}</span>`;
+    const r = await api.enroll(user.id, blobs);
+    $("guide").innerHTML = `<span class="ok">Đã lưu template cho ${esc(user.name)}</span>`;
     $("result").innerHTML = "<div></div>";
     renderFrames($("result").firstChild, r.frames, blobs);
-    await loadPersons();
+    await loadUsers();
   } catch (e) {
     $("guide").innerHTML = `<span class="error">${esc(e.message)}</span>`;
     $("result").innerHTML = "<div></div>";
@@ -100,4 +102,4 @@ function closeCapture() {
 $("rescan").addEventListener("click", startScan);
 $("close").addEventListener("click", closeCapture);
 
-loadPersons().catch(e => { $("persons").innerHTML = `<tr><td colspan="3" class="error">${esc(e.message)}</td></tr>`; });
+loadUsers().catch(e => { $("users").innerHTML = `<tr><td colspan="4" class="error">${esc(e.message)}</td></tr>`; });

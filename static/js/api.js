@@ -32,10 +32,11 @@ function imagesForm(blobs) {
 }
 
 export const getHealth = () => request("GET", "/api/health");
-export const getPersons = () => request("GET", "/api/persons");
-export const createPerson = name => request("POST", "/api/persons", { json: { name } });
-export const deletePerson = id => request("DELETE", `/api/persons/${id}`);
-export const enroll = (id, blobs) => request("POST", `/api/persons/${id}/enroll`, { form: imagesForm(blobs) });
+export const getUsers = () => request("GET", "/api/users");
+export const createUser = (userId, name) =>
+  request("POST", "/api/users", { json: name ? { user_id: userId, name } : { user_id: userId } });
+export const deleteUser = id => request("DELETE", `/api/users/${encodeURIComponent(id)}`);
+export const enroll = (id, blobs) => request("POST", `/api/users/${encodeURIComponent(id)}/enroll`, { form: imagesForm(blobs) });
 export const identify = blobs => request("POST", "/api/identify", { form: imagesForm(blobs) });
 export const getAttempts = () => request("GET", "/api/attempts");
 export const patchAttempt = (id, patch) => request("PATCH", `/api/attempts/${id}`, { json: patch });

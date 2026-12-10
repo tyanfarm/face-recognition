@@ -127,7 +127,7 @@ function renderResult() {
     return;
   }
   const head = o.kind === "identified"
-    ? `<p class="verdict ok" style="font-size:2rem">${esc(o.name ?? `#${o.personId}`)}</p>`
+    ? `<p class="verdict ok" style="font-size:2rem">${esc(o.name ?? `#${o.userId}`)}</p>`
     : `<p class="verdict bad">${esc(outcomeMessage(o))}</p>`;
   const meta = `<p class="muted">Số lần gửi ảnh: <b>${session.attempts}</b></p>`;
   if (!last) { $("result").innerHTML = head + meta; return; }
@@ -139,7 +139,7 @@ function renderResult() {
     detail = `<p class="muted">Ngưỡng server: ${fmt(resp.threshold, 2)} · Norm: ${fmt(resp.query_norm, 1)} ·
         Theo ngưỡng hiển thị ${thr.toFixed(2)}: ${v.matchedId != null ? `<b>${esc(v.matchedName)}</b>` : "không nhận ra"}</p>
       <details><summary>Top 5 (lần gửi cuối)</summary><table><thead><tr><th>#</th><th>Tên</th><th>Điểm cosine</th></tr></thead><tbody>${
-        resp.top5.length ? resp.top5.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name ?? `#${t.person_id}`)}</td><td>${fmt(t.score)}</td></tr>`).join("")
+        resp.top5.length ? resp.top5.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name ?? `#${t.user_id}`)}</td><td>${fmt(t.score)}</td></tr>`).join("")
         : '<tr><td colspan="3" class="muted">Chưa có template nào</td></tr>'}</tbody></table></details>`;
   } else {
     detail = `<p class="muted">Lần gửi cuối bị từ chối: ${esc(resp.message)}</p>`;

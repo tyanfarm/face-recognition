@@ -71,9 +71,27 @@ Trang **Nhận diện**:
 - Che camera 30 giây → "Không nhận diện được, hãy thử lại"; nếu lúc hết giờ có 2 mặt → "Không nhận diện được: có nhiều hơn một khuôn mặt".
 - Trang Đăng ký vẫn như cũ (oval, hướng dẫn chặt).
 
+## API
+
+Xem đầy đủ và thử trực tiếp ở `/docs` (Swagger). Lỗi luôn có dạng `{code, message}`.
+
+| Method | Path | Gửi lên | Trả về |
+|---|---|---|---|
+| POST | `/api/users` | JSON `{"user_id": "user_123", "name": "An"}` (`name` tuỳ chọn, mặc định = `user_id`) | `201 {user_id, name}`; `409 USER_ID_TAKEN`; `422 INVALID_USER_ID` |
+| GET | `/api/users` | — | `[{user_id, name, created_at, template_id, enrolled}]` |
+| DELETE | `/api/users/{user_id}` | — | `204`; `404 USER_NOT_FOUND` |
+| POST | `/api/users/{user_id}/enroll` | multipart, field `images` lặp lại (≤ 8 JPEG) | `{saved, template_id, frames}`; `422 {code, message, frames}` |
+| POST | `/api/identify` | multipart `images` | `{attempt_id, status:"scored", matched_user_id, matched_name, top5:[{user_id, name, score}], threshold, frames}` hoặc `{status:"rejected", code, message, main_reason, frames}` |
+| GET/PATCH | `/api/attempts`, `/api/attempts/{id}` | PATCH `{"true_user_id": "user_123" \| null}`, `{"labeled": false}`, `{"excluded": true}` | dùng cho trang Thống kê |
+| GET | `/api/stats?target_far=0.01&threshold=0.4` | — | FAR, FRR, EER, FTA… |
+
+`user_id` do hệ thống gọi tới cấp (ví dụ id user bên họ): 1–64 ký tự gồm chữ, số, `.` `_` `@` `-`, bắt đầu bằng chữ hoặc số; gửi số nguyên cũng được (lưu thành chuỗi). Tên không cần duy nhất.
+
+DB tạo bởi bản cũ (bảng `persons`, id số) được tự chuyển khi khởi động: `user_id` = id cũ dạng chuỗi (`"4"`), giữ nguyên template và log.
+
 ## Quy trình đánh giá gợi ý
 
-1. Ở trang **Đăng ký**, đăng ký mỗi người một lần, đủ sáng, nhìn thẳng.
+1. Ở trang **Đăng ký**, thêm user (`user_id` + tên) rồi đăng ký mỗi người một lần, đủ sáng, nhìn thẳng.
 2. Ở trang **Nhận diện**, bấm "Bắt đầu nhận diện" và chạy **ít nhất 10 phiên mỗi người**, đổi điều kiện mỗi lần: ánh sáng, xa/gần, đeo kính, thời điểm khác nhau. Không cần chọn trước ai đang test.
 3. Dùng **ít nhất 3 người lạ** (không đăng ký). Đây là nguồn điểm impostor chính để đo FAR.
 4. Ở trang **Thống kê**, bật "Chỉ hiện lần quét chưa gắn nhãn" và gắn nhãn từng lần: chọn đúng người, hoặc "Người lạ". Lần chưa gắn nhãn không tính vào thống kê. Nên gắn nhãn ngay sau mỗi buổi test, khi còn nhớ ai đã ngồi trước camera.

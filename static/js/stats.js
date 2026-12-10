@@ -97,11 +97,12 @@ function renderCharts(s, thr) {
 function renderLog() {
   const attempts = $("only-unlabeled").checked ? allAttempts.filter(a => !a.labeled) : allAttempts;
   $("log").innerHTML = attempts.length ? attempts.map(a => {
-    const opts = [`<option value="unlabeled" ${!a.labeled ? "selected" : ""}>— chưa gắn nhãn —</option>`,
-                  `<option value="" ${a.labeled && a.true_person_id == null ? "selected" : ""}>Người lạ</option>`]
-      .concat(a.candidate_ids.map(pid => `<option value="${pid}" ${pid === a.true_person_id ? "selected" : ""}>${esc(names[pid] ?? `#${pid}`)}</option>`));
-    if (a.true_person_id != null && !a.candidate_ids.includes(a.true_person_id)) {
-      opts.push(`<option value="${a.true_person_id}" selected disabled>${esc(a.true_person_name ?? `#${a.true_person_id} (đã xoá)`)}</option>`);
+    // "-unlabeled" / "" không thể là user_id (user_id bắt đầu bằng chữ hoặc số)
+    const opts = [`<option value="-unlabeled" ${!a.labeled ? "selected" : ""}>— chưa gắn nhãn —</option>`,
+                  `<option value="" ${a.labeled && a.true_user_id == null ? "selected" : ""}>Người lạ</option>`]
+      .concat(a.candidate_ids.map(pid => `<option value="${esc(pid)}" ${pid === a.true_user_id ? "selected" : ""}>${esc(names[pid] ?? `#${pid}`)}</option>`));
+    if (a.true_user_id != null && !a.candidate_ids.includes(a.true_user_id)) {
+      opts.push(`<option value="${esc(a.true_user_id)}" selected disabled>${esc(a.true_user_name ?? `#${a.true_user_id} (đã xoá)`)}</option>`);
     }
     const top = a.top5[0];
     const status = a.status === "scored" ? '<span class="badge ok">scored</span>'
@@ -110,7 +111,7 @@ function renderLog() {
       <td>${a.image_path ? `<a href="/api/images/${encodeURI(a.image_path)}" target="_blank"><img class="thumb" src="/api/images/${encodeURI(a.image_path)}" loading="lazy"></a>` : ""}</td>
       <td>${esc(new Date(a.created_at).toLocaleString("vi-VN"))}</td>
       <td><select data-id="${a.id}" data-act="label" ${a.status === "rejected" ? "" : ""}>${opts.join("")}</select></td>
-      <td>${top ? `${esc(top.name ?? `#${top.person_id}`)} (${fmt(top.score)})` : "—"}</td>
+      <td>${top ? `${esc(top.name ?? `#${top.user_id}`)} (${fmt(top.score)})` : "—"}</td>
       <td>${status} ${a.stale ? '<span class="badge warn">template cũ</span>' : ""}</td>
       <td><input type="checkbox" data-id="${a.id}" data-act="exclude" ${a.excluded ? "checked" : ""}></td></tr>`;
   }).join("") : '<tr><td colspan="6" class="muted">Chưa có lần quét nào</td></tr>';
@@ -120,9 +121,9 @@ async function load() {
   $("err").textContent = "";
   const thr = Number($("thr").value);
   try {
-    const [s, attempts, persons] = await Promise.all([
-      api.getStats(Number($("far").value), thr), api.getAttempts(), api.getPersons()]);
-    names = Object.fromEntries(persons.map(p => [p.id, p.name]));
+    const [s, attempts, users] = await Promise.all([
+      api.getStats(Number($("far").value), thr), api.getAttempts(), api.getUsers()]);
+    names = Object.fromEntries(users.map(p => [p.user_id, p.name]));
     renderTiles(s, thr);
     renderWarnings(s);
     renderCharts(s, thr);
@@ -137,8 +138,8 @@ $("log").addEventListener("change", async ev => {
   const el = ev.target, id = Number(el.dataset.id);
   try {
     if (el.dataset.act === "label") {
-      await api.patchAttempt(id, el.value === "unlabeled" ? { labeled: false }
-        : { true_person_id: el.value === "" ? null : Number(el.value) });
+      await api.patchAttempt(id, el.value === "-unlabeled" ? { labeled: false }
+        : { true_user_id: el.value === "" ? null : el.value });
     }
     if (el.dataset.act === "exclude") await api.patchAttempt(id, { excluded: el.checked });
   } catch (e) {

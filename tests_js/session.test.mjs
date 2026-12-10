@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SESSION, newSession, onResult, onTick, outcomeMessage } from "../static/js/session.js";
 
-const scored = (pid, name) => ({ status: "scored", matched_person_id: pid, matched_name: name ?? null });
+const scored = (pid, name) => ({ status: "scored", matched_user_id: pid, matched_name: name ?? null });
 
 test("identified ends session", () => {
   const s = onResult(newSession(0), scored(1, "An"), 1000);
-  assert.deepEqual([s.outcome.kind, s.outcome.name, s.outcome.personId, s.attempts], ["identified", "An", 1, 1]);
+  assert.deepEqual([s.outcome.kind, s.outcome.name, s.outcome.userId, s.attempts], ["identified", "An", 1, 1]);
 });
 
 test("rejected retries, no outcome", () => {

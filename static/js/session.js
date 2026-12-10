@@ -17,8 +17,8 @@ const timedOut = (s, now) => now - s.start >= SESSION.timeoutMs;
 export function onResult(s, resp, now, sessionId = s.id) {
   if (s.outcome || sessionId !== s.id) return s;
   const n = { ...s, attempts: s.attempts + 1 };
-  if (resp.status === "scored" && resp.matched_person_id != null) {
-    return { ...n, outcome: { kind: "identified", personId: resp.matched_person_id, name: resp.matched_name, resp } };
+  if (resp.status === "scored" && resp.matched_user_id != null) {
+    return { ...n, outcome: { kind: "identified", userId: resp.matched_user_id, name: resp.matched_name, resp } };
   }
   if (resp.status === "scored") {
     n.below = s.below + 1;

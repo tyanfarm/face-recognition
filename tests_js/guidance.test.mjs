@@ -126,7 +126,7 @@ test("loose: much smaller background face is ignored; comparable second face is 
   assert.equal(LOOSE.backgroundRatio, 0.6);
 });
 
-test("enroll: background person is ignored, centred main face still OK; same-size neighbour is MULTI", () => {
+test("enroll: background user is ignored, centred main face still OK; same-size neighbour is MULTI", () => {
   const me = face(.5, .45, .36), behind = face(.15, .5, .12), beside = face(.2, .45, .3);
   assert.equal(evaluate({ faces: [behind, me], ...ok }).code, "OK");
   assert.equal(evaluate({ faces: [me, beside], ...ok }).code, "MULTI");

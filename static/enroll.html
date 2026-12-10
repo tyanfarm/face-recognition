@@ -11,16 +11,17 @@
 <main class="grid">
   <section>
     <div class="card">
-      <h2>Thêm người</h2>
+      <h2>Thêm người dùng</h2>
       <form id="create" class="row">
-        <input type="text" id="name" placeholder="Tên" maxlength="100" required>
+        <input type="text" id="user-id" placeholder="user_id" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._@\-]*" title="Chữ, số, . _ @ -; bắt đầu bằng chữ hoặc số" required>
+        <input type="text" id="name" placeholder="Tên (tuỳ chọn)" maxlength="100">
         <button class="primary" type="submit">Thêm</button>
       </form>
       <p id="create-msg" class="error"></p>
     </div>
     <div class="card">
       <h2>Danh sách</h2>
-      <table><thead><tr><th>Tên</th><th>Trạng thái</th><th></th></tr></thead><tbody id="persons"></tbody></table>
+      <table><thead><tr><th>user_id</th><th>Tên</th><th>Trạng thái</th><th></th></tr></thead><tbody id="users"></tbody></table>
     </div>
   </section>
   <section>
