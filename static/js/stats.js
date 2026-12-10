@@ -10,6 +10,7 @@ const REASON = {
 };
 let charts = {};
 let names = {};
+let allAttempts = [];
 
 // Plugin vẽ vạch dọc tại ngưỡng đang chọn.
 const thresholdLine = {
@@ -36,6 +37,7 @@ function renderTiles(s, thr) {
   const atThr = arr => (i >= 0 ? arr[i] : null);
   const reasons = Object.entries(s.fta_by_reason).map(([k, v]) => `${REASON[k] ?? k}: ${v}`).join(", ");
   $("tiles").innerHTML = [
+    tile("Chưa gắn nhãn", s.n_unlabeled, s.n_unlabeled ? "không tính vào thống kê — gắn nhãn ở bảng dưới" : ""),
     tile("Số lần quét", s.n_attempts, `scored ${s.n_scored} · từ chối ${s.n_rejected}`),
     tile("FTA (không lấy được mẫu)", pct(s.fta), reasons || ""),
     tile("Cặp genuine / impostor", `${s.n_genuine} / ${s.n_impostor}`, s.stale_attempts ? `${s.stale_attempts} lần quét dùng template cũ (bỏ qua)` : ""),
@@ -92,9 +94,11 @@ function renderCharts(s, thr) {
   });
 }
 
-function renderLog(attempts) {
+function renderLog() {
+  const attempts = $("only-unlabeled").checked ? allAttempts.filter(a => !a.labeled) : allAttempts;
   $("log").innerHTML = attempts.length ? attempts.map(a => {
-    const opts = [`<option value="" ${a.true_person_id == null ? "selected" : ""}>Người lạ</option>`]
+    const opts = [`<option value="unlabeled" ${!a.labeled ? "selected" : ""}>— chưa gắn nhãn —</option>`,
+                  `<option value="" ${a.labeled && a.true_person_id == null ? "selected" : ""}>Người lạ</option>`]
       .concat(a.candidate_ids.map(pid => `<option value="${pid}" ${pid === a.true_person_id ? "selected" : ""}>${esc(names[pid] ?? `#${pid}`)}</option>`));
     if (a.true_person_id != null && !a.candidate_ids.includes(a.true_person_id)) {
       opts.push(`<option value="${a.true_person_id}" selected disabled>${esc(a.true_person_name ?? `#${a.true_person_id} (đã xoá)`)}</option>`);
@@ -102,7 +106,7 @@ function renderLog(attempts) {
     const top = a.top5[0];
     const status = a.status === "scored" ? '<span class="badge ok">scored</span>'
       : `<span class="badge bad">từ chối: ${esc(REASON[a.reject_reason] ?? a.reject_reason)}</span>`;
-    return `<tr>
+    return `<tr class="${a.labeled ? "" : "unlabeled"}">
       <td>${a.image_path ? `<a href="/api/images/${encodeURI(a.image_path)}" target="_blank"><img class="thumb" src="/api/images/${encodeURI(a.image_path)}" loading="lazy"></a>` : ""}</td>
       <td>${esc(new Date(a.created_at).toLocaleString("vi-VN"))}</td>
       <td><select data-id="${a.id}" data-act="label" ${a.status === "rejected" ? "" : ""}>${opts.join("")}</select></td>
@@ -122,7 +126,8 @@ async function load() {
     renderTiles(s, thr);
     renderWarnings(s);
     renderCharts(s, thr);
-    renderLog(attempts);
+    allAttempts = attempts;
+    renderLog();
   } catch (e) {
     $("err").textContent = e.message;
   }
@@ -131,7 +136,10 @@ async function load() {
 $("log").addEventListener("change", async ev => {
   const el = ev.target, id = Number(el.dataset.id);
   try {
-    if (el.dataset.act === "label") await api.patchAttempt(id, { true_person_id: el.value === "" ? null : Number(el.value) });
+    if (el.dataset.act === "label") {
+      await api.patchAttempt(id, el.value === "unlabeled" ? { labeled: false }
+        : { true_person_id: el.value === "" ? null : Number(el.value) });
+    }
     if (el.dataset.act === "exclude") await api.patchAttempt(id, { excluded: el.checked });
   } catch (e) {
     alert(e.message);
@@ -147,3 +155,5 @@ api.getHealth()
   .then(h => { $("thr").value = Number(h.threshold).toFixed(2); })
   .catch(() => { $("thr").value = "0.40"; })
   .finally(load);
+
+$("only-unlabeled").addEventListener("change", renderLog);
