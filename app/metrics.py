@@ -18,6 +18,7 @@ class AttemptForStats:
     reject_reason: str | None
     scores: list[ScoreEntry]
     label_template_id: int | None = None  # template hiện hành của người được gắn nhãn lúc quét
+    labeled: bool = True  # False: chưa gắn nhãn → không tính vào thống kê
 
 
 def _rate(num: int, den: int) -> float | None:
@@ -26,7 +27,9 @@ def _rate(num: int, den: int) -> float | None:
 
 def compute_stats(attempts: list[AttemptForStats], current_templates: dict[int, int],
                   threshold: float, target_far: float) -> dict:
-    """current_templates: person_id → template_id hiện hành."""
+    """current_templates: person_id → template_id hiện hành. Lần quét chưa gắn nhãn bị bỏ qua."""
+    n_unlabeled = sum(1 for a in attempts if not a.labeled)
+    attempts = [a for a in attempts if a.labeled]
     genuine: list[float] = []
     impostor: list[float] = []
     stale = 0
@@ -117,4 +120,5 @@ def compute_stats(attempts: list[AttemptForStats], current_templates: dict[int, 
             "unknown_false_accept_rate": _rate(unknown_fa, n_unknown),
         },
         "stale_attempts": stale,
+        "n_unlabeled": n_unlabeled,
     }

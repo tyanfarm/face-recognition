@@ -93,3 +93,33 @@ def test_attempt_stores_label_template_and_migrates_old_db(tmp_path):
     repo = Repo(db)
     aid = _attempt(repo, 1, label_template_id=7)
     assert repo.get_attempt(aid)["label_template_id"] == 7
+
+
+def test_unlabeled_attempt_with_snapshot_roundtrip(repo):
+    aid = _attempt(repo, None, labeled=False, templates={1: 7, 2: 9}, scores=[ScoreEntry(1, 7, 0.5)])
+    a = repo.get_attempt(aid)
+    assert a["labeled"] is False and a["templates"] == {1: 7, 2: 9}
+    repo.update_attempt(aid, true_person_id=2, labeled=True, label_template_id=9)
+    a = repo.get_attempt(aid)
+    assert (a["labeled"], a["true_person_id"], a["label_template_id"]) == (True, 2, 9)
+
+
+def test_attempt_defaults_labeled_without_snapshot(repo):
+    a = repo.get_attempt(_attempt(repo, 1))
+    assert a["labeled"] is True and a["templates"] is None
+
+
+def test_migration_adds_labeled_and_templates(tmp_path):
+    import sqlite3 as sq
+    db = tmp_path / "old.db"
+    con = sq.connect(db)
+    con.execute("CREATE TABLE attempts(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, "
+                "model_version TEXT NOT NULL, true_person_id INTEGER, status TEXT NOT NULL, reject_reason TEXT, "
+                "query_embedding BLOB, query_norm REAL, top1_person_id INTEGER, top1_score REAL, scores_json TEXT, "
+                "threshold_at_time REAL NOT NULL, image_path TEXT, excluded INTEGER NOT NULL DEFAULT 0, "
+                "label_template_id INTEGER)")
+    con.execute("INSERT INTO attempts(created_at, model_version, true_person_id, status, threshold_at_time) "
+                "VALUES('2026-01-01', 'v1', 3, 'scored', 0.4)")
+    con.commit(); con.close()
+    a = Repo(db).list_attempts("v1")[0]
+    assert a["labeled"] is True and a["templates"] is None and a["true_person_id"] == 3

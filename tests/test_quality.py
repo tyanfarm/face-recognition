@@ -62,3 +62,34 @@ def test_frame_to_public_has_no_embedding():
     p = F(2, ok=False, reason=RejectCode.LOW_QUALITY, norm=5.0).to_public()
     assert p == {"index": 2, "accepted": False, "code": "LOW_QUALITY",
                  "message": "Ảnh chất lượng thấp (mờ/tối/nghiêng)", "det_score": None, "norm": 5.0}
+
+
+def test_identify_min_face_px_override():
+    assert check_detections([D(0.9, 50)], S)[0] == RejectCode.FACE_TOO_SMALL
+    code, d = check_detections([D(0.9, 50)], S, min_face_px=S.identify_min_face_px)
+    assert code is None and d is not None
+    assert check_detections([D(0.9, 35)], S, min_face_px=40)[0] == RejectCode.FACE_TOO_SMALL
+
+
+def test_identify_ignores_much_smaller_background_face():
+    # người ngồi trước camera 151 px, đồng nghiệp phía sau 56 px nhưng điểm detector cao hơn
+    code, d = check_detections([D(0.86, 56), D(0.73, 151)], S, min_face_px=40,
+                               background_ratio=S.background_ratio)
+    assert code is None and float(d.bbox[2] - d.bbox[0]) == 151
+
+
+def test_identify_comparable_second_face_is_multiple():
+    assert check_detections([D(0.9, 150), D(0.8, 100)], S, min_face_px=40,
+                            background_ratio=S.background_ratio)[0] == RejectCode.MULTIPLE_FACES
+
+
+def test_identify_side_desk_colleague_at_52_percent_is_background():
+    # ca thực tế: người 109 px, đồng nghiệp bàn bên 57 px
+    code, d = check_detections([D(0.85, 109), D(0.84, 57)], S, min_face_px=40,
+                               background_ratio=S.background_ratio)
+    assert code is None and float(d.bbox[2] - d.bbox[0]) == 109
+
+
+def test_no_ratio_counts_every_face():
+    assert S.background_ratio == 0.6
+    assert check_detections([D(0.86, 56), D(0.73, 151)], S)[0] == RejectCode.MULTIPLE_FACES

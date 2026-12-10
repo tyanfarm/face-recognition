@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, Form, Request, UploadFile
+from fastapi import Body, FastAPI, File, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -70,6 +70,20 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
             return a.get("label_template_id") is None or cur.get(pid) != a["label_template_id"]
         return not any(e.person_id == pid and cur.get(pid) == e.template_id for e in a["scores"])
 
+    def candidate_ids(a: dict) -> list[int]:
+        """Người có thể gắn nhãn: ảnh chụp template lúc quét; dòng cũ không có ảnh chụp → người trong scores."""
+        if a.get("templates") is not None:
+            return sorted(a["templates"])
+        return [e.person_id for e in a["scores"]]
+
+    def label_template(a: dict, pid: int | None) -> int | None:
+        """Template của người được gắn nhãn tại thời điểm quét (không phải hiện tại)."""
+        if pid is None:
+            return None
+        if a.get("templates") is not None:
+            return a["templates"].get(pid)
+        return next((e.template_id for e in a["scores"] if e.person_id == pid), a.get("label_template_id"))
+
     def public_frames(r: ProcessResult) -> list[dict]:
         return [f.to_public() for f in r.frames]
 
@@ -108,7 +122,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         data = await read_images(images)
         if isinstance(data, JSONResponse):
             return data
-        result: ProcessResult = await run_in_threadpool(pipeline.process, data)
+        result: ProcessResult = await run_in_threadpool(pipeline.process, data, "enroll")
         batch = uuid.uuid4().hex
         for f, raw in zip(result.frames, data):
             rel = save_image(f"enroll/{person_id}/{batch}_{f.index}.jpg", raw)
@@ -120,25 +134,19 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         return {"saved": True, "template_id": tid, "frames": public_frames(result)}
 
     @app.post("/api/identify")
-    async def identify(images: list[UploadFile] | None = File(None), true_person_id: str = Form("")):
+    async def identify(images: list[UploadFile] | None = File(None)):
+        """Lưu lần quét chưa gắn nhãn; nhãn đúng được gắn sau ở trang Thống kê."""
         cur = repo.current_templates(mv)
-        label: int | None = None
-        if true_person_id.strip():
-            try:
-                label = int(true_person_id)
-            except ValueError:
-                return err(400, RejectCode.INVALID_LABEL)
-            if label not in cur:
-                return err(400, RejectCode.INVALID_LABEL)
         data = await read_images(images)
         if isinstance(data, JSONResponse):
             return data
-        result: ProcessResult = await run_in_threadpool(pipeline.process, data)
+        result: ProcessResult = await run_in_threadpool(pipeline.process, data, "identify")
         agg = result.aggregate
         best = agg.best_index if agg.best_index is not None and agg.best_index < len(data) else 0
         image_path = save_image(f"attempts/{uuid.uuid4().hex}.jpg", data[best])
-        common = dict(model_version=mv, true_person_id=label, threshold_at_time=settings.threshold,
-                      image_path=image_path, label_template_id=cur[label][0] if label is not None else None)
+        common = dict(model_version=mv, true_person_id=None, threshold_at_time=settings.threshold,
+                      image_path=image_path, label_template_id=None, labeled=False,
+                      templates={pid: tid for pid, (tid, _) in cur.items()})
         if not agg.ok:
             # Lưu lý do chính theo từng frame (NO_FACE, LOW_QUALITY…) để thống kê FTA theo lý do có ý nghĩa.
             main = main_reject_reason(result.frames, agg.reason)
@@ -154,9 +162,11 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
                                query_norm=agg.norm, top1_person_id=top.person_id if top else None,
                                top1_score=top.score if top else None, scores=scores)
         matched = top.person_id if top and top.score >= settings.threshold else None
+        name_of = names()
         return {"attempt_id": aid, "status": "scored", "query_norm": agg.norm, "threshold": settings.threshold,
-                "top5": top5(scores, names()), "matched_person_id": matched,
-                "correct": matched == label, "frames": public_frames(result)}
+                "top5": top5(scores, name_of), "matched_person_id": matched,
+                "matched_name": name_of.get(matched) if matched is not None else None,
+                "frames": public_frames(result)}
 
     @app.get("/api/attempts")
     def list_attempts():
@@ -167,7 +177,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
             scores = a.pop("scores")
             out.append({**a, "true_person_name": name_of.get(a["true_person_id"]),
                         "top5": top5(scores, name_of),
-                        "candidate_ids": [e.person_id for e in scores],
+                        "candidate_ids": candidate_ids({**a, "scores": scores}),
                         "stale": is_stale({**a, "scores": scores}, cur)})
         return out
 
@@ -179,20 +189,23 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         kw = {}
         if "true_person_id" in body:
             pid = body["true_person_id"]
-            if pid is not None and (not isinstance(pid, int) or pid not in {e.person_id for e in a["scores"]}):
+            if pid is not None and (isinstance(pid, bool) or not isinstance(pid, int) or pid not in candidate_ids(a)):
                 return err(400, RejectCode.INVALID_LABEL)
-            kw["true_person_id"] = pid
+            kw.update(true_person_id=pid, labeled=True, label_template_id=label_template(a, pid))
+        elif body.get("labeled") is False:
+            kw.update(true_person_id=None, labeled=False, label_template_id=None)
         if "excluded" in body:
             kw["excluded"] = bool(body["excluded"])
         repo.update_attempt(attempt_id, **kw)
         a = repo.get_attempt(attempt_id)
-        return {"id": a["id"], "true_person_id": a["true_person_id"], "excluded": a["excluded"]}
+        return {"id": a["id"], "true_person_id": a["true_person_id"], "excluded": a["excluded"],
+                "labeled": a["labeled"]}
 
     @app.get("/api/stats")
     def stats(target_far: float = 0.01, threshold: float | None = None):
         cur = {pid: tid for pid, (tid, _) in repo.current_templates(mv).items()}
         atts = [AttemptForStats(a["true_person_id"], a["status"], a["reject_reason"], a["scores"],
-                                a["label_template_id"])
+                                a["label_template_id"], a["labeled"])
                 for a in repo.list_attempts(mv) if not a["excluded"]]
         return compute_stats(atts, cur, settings.threshold if threshold is None else threshold, target_far)
 

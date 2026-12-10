@@ -8,9 +8,22 @@ from .detector import Detection
 from .types import AggregateResult, FrameResult, RejectCode
 
 
-def check_detections(dets: list[Detection], s: Settings) -> tuple[RejectCode | None, Detection | None]:
-    """dets: kết quả detector gọi với thresh = det_count_thresh (mọi mặt ≥ ngưỡng này đều được đếm)."""
+def _width(d: Detection) -> float:
+    return float(d.bbox[2] - d.bbox[0])
+
+
+def check_detections(dets: list[Detection], s: Settings, min_face_px: int | None = None,
+                     background_ratio: float | None = None) -> tuple[RejectCode | None, Detection | None]:
+    """dets: kết quả detector gọi với thresh = det_count_thresh (mọi mặt ≥ ngưỡng này đều được đếm).
+
+    min_face_px: None → s.min_face_px (đăng ký); nhận diện truyền s.identify_min_face_px.
+    background_ratio: None → mọi mặt đều đếm. Pipeline truyền s.background_ratio: mặt hẹp hơn ratio × mặt
+    lớn nhất được coi là người phía sau và bỏ qua; mặt chính là mặt lớn nhất.
+    """
     counted = [d for d in dets if d.score >= s.det_count_thresh]
+    if counted and background_ratio is not None:
+        widest = max(_width(d) for d in counted)
+        counted = sorted((d for d in counted if _width(d) >= background_ratio * widest), key=_width, reverse=True)
     if not counted:
         return RejectCode.NO_FACE, None
     if len(counted) > 1:
@@ -18,7 +31,7 @@ def check_detections(dets: list[Detection], s: Settings) -> tuple[RejectCode | N
     d = counted[0]
     if d.score < s.det_score_min:
         return RejectCode.NO_FACE, None
-    if float(d.bbox[2] - d.bbox[0]) < s.min_face_px:
+    if _width(d) < (s.min_face_px if min_face_px is None else min_face_px):
         return RejectCode.FACE_TOO_SMALL, None
     return None, d
 

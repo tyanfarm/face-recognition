@@ -8,6 +8,7 @@ from app.api import create_app
 from app.config import Settings
 from app.db import Repo
 from app.pipeline.types import AggregateResult, FrameResult, ProcessResult, RejectCode
+from app.matcher import ScoreEntry
 from tests.conftest import unit
 
 
@@ -15,12 +16,14 @@ class FakePipeline:
     def __init__(self):
         self._queue: list[ProcessResult] = []
         self.received: list[int] = []
+        self.profiles: list[str] = []
 
     def queue(self, r: ProcessResult) -> None:
         self._queue.append(r)
 
-    def process(self, images):
+    def process(self, images, profile="enroll"):
         self.received.append(len(images))
+        self.profiles.append(profile)
         return self._queue.pop(0)
 
     def info(self):
@@ -64,6 +67,17 @@ def enrolled(client, fake, name, vec):
     return pid
 
 
+def identify(client, fake, result) -> int:
+    fake.queue(result)
+    return client.post("/api/identify", files=jpegs(5)).json()["attempt_id"]
+
+
+def label(client, aid, pid):
+    r = client.patch(f"/api/attempts/{aid}", json={"true_person_id": pid})
+    assert r.status_code == 200, r.json()
+    return r.json()
+
+
 def test_health(client):
     r = client.get("/api/health").json()
     assert r == {"model_version": "test-v1", "provider": "FakeProvider", "threshold": 0.4}
@@ -86,8 +100,8 @@ def test_enroll_success_then_identify_correct(client, fake):
     assert r["saved"] and len(r["frames"]) == 5 and "embedding" not in r["frames"][0]
     assert client.get("/api/persons").json()[0]["enrolled"] is True
     fake.queue(ok_result(vector=unit(0)))
-    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(pid)}).json()
-    assert r["status"] == "scored" and r["matched_person_id"] == pid and r["correct"]
+    r = client.post("/api/identify", files=jpegs(5)).json()
+    assert r["status"] == "scored" and r["matched_person_id"] == pid and r["matched_name"] == "An"
     assert r["top5"][0] == {"person_id": pid, "name": "An", "score": pytest.approx(1.0)}
     att = client.get("/api/attempts").json()
     assert len(att) == 1 and att[0]["stale"] is False and att[0]["image_path"]
@@ -97,8 +111,8 @@ def test_enroll_success_then_identify_correct(client, fake):
 def test_identify_stranger(client, fake):
     enrolled(client, fake, "An", unit(0))
     fake.queue(ok_result(vector=unit(1)))
-    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": ""}).json()
-    assert r["matched_person_id"] is None and r["correct"] is True
+    r = client.post("/api/identify", files=jpegs(5)).json()
+    assert r["matched_person_id"] is None and r["matched_name"] is None
 
 
 def test_enroll_failure_returns_frames(client, fake):
@@ -117,25 +131,17 @@ def test_enroll_unknown_person(client):
 def test_identify_rejected_is_logged(client, fake):
     pid = enrolled(client, fake, "An", unit(0))
     fake.queue(fail_result())
-    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(pid)}).json()
+    r = client.post("/api/identify", files=jpegs(5)).json()
     assert r["status"] == "rejected" and r["code"] == "NOT_ENOUGH_GOOD_FRAMES" and len(r["frames"]) == 5
+    label(client, r["attempt_id"], pid)
     s = client.get("/api/stats").json()
     assert s["n_rejected"] == 1 and s["fta"] == 1.0
 
 
-def test_identify_label_must_be_enrolled(client, fake):
-    pid = client.post("/api/persons", json={"name": "An"}).json()["id"]
-    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(pid)})
-    assert r.status_code == 400 and r.json()["code"] == "INVALID_LABEL"
-    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": "abc"})
-    assert r.status_code == 400 and r.json()["code"] == "INVALID_LABEL"
-    assert fake.received == []
-
-
 def test_patch_label_validation(client, fake):
     a = enrolled(client, fake, "An", unit(0))
-    fake.queue(ok_result(vector=unit(0)))
-    aid = client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(a)}).json()["attempt_id"]
+    aid = identify(client, fake, ok_result(vector=unit(0)))
+    label(client, aid, a)
     r = client.patch(f"/api/attempts/{aid}", json={"true_person_id": 12345})
     assert r.status_code == 400 and r.json()["code"] == "INVALID_LABEL"
     assert client.patch(f"/api/attempts/{aid}", json={"true_person_id": None}).status_code == 200
@@ -148,8 +154,7 @@ def test_patch_label_validation(client, fake):
 def test_stats_uses_current_templates(client, fake):
     a = enrolled(client, fake, "An", unit(0))
     enrolled(client, fake, "Bình", unit(1))
-    fake.queue(ok_result(vector=unit(0)))
-    client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(a)})
+    label(client, identify(client, fake, ok_result(vector=unit(0))), a)
     s = client.get("/api/stats?target_far=0.05").json()
     assert s["n_genuine"] == 1 and s["n_impostor"] == 1 and s["target_far"] == 0.05
     fake.queue(ok_result(vector=unit(0)))  # đăng ký lại An → attempt cũ thành stale
@@ -177,7 +182,7 @@ def test_too_many_images(client, fake):
     pid = client.post("/api/persons", json={"name": "An"}).json()["id"]
     r = client.post(f"/api/persons/{pid}/enroll", files=jpegs(9))
     assert r.status_code == 422 and r.json()["code"] == "TOO_MANY_IMAGES"
-    r = client.post("/api/identify", files=jpegs(9), data={"true_person_id": ""})
+    r = client.post("/api/identify", files=jpegs(9))
     assert r.status_code == 422 and r.json()["code"] == "TOO_MANY_IMAGES"
     r = client.post(f"/api/persons/{pid}/enroll", data={"x": "1"})
     assert r.status_code == 422 and r.json()["code"] == "NOT_ENOUGH_GOOD_FRAMES"
@@ -186,8 +191,7 @@ def test_too_many_images(client, fake):
 
 def test_rejection_before_reenroll_becomes_stale(client, fake):
     a = enrolled(client, fake, "An", unit(0))
-    fake.queue(fail_result())
-    client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(a)})
+    label(client, identify(client, fake, fail_result()), a)
     assert client.get("/api/stats").json()["fta_genuine"] == 1.0
     assert client.get("/api/attempts").json()[0]["stale"] is False
     fake.queue(ok_result(vector=unit(0)))
@@ -202,7 +206,71 @@ def test_fta_breakdown_uses_frame_reasons(client, fake):
              [FrameResult(i, False, RejectCode.NO_FACE) for i in (1, 2)] + \
              [FrameResult(i, False, RejectCode.LOW_QUALITY, 0.9, 9.0) for i in (3, 4)]
     fake.queue(ProcessResult(frames, AggregateResult(False, RejectCode.NOT_ENOUGH_GOOD_FRAMES, None, [], 0, None)))
-    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": ""}).json()
+    r = client.post("/api/identify", files=jpegs(5)).json()
+    label(client, r["attempt_id"], None)
     assert r["code"] == "NOT_ENOUGH_GOOD_FRAMES" and r["main_reason"] == "LOW_QUALITY"
     assert client.get("/api/stats").json()["fta_by_reason"] == {"LOW_QUALITY": 1}
     assert client.get("/api/attempts").json()[0]["reject_reason"] == "LOW_QUALITY"
+
+
+def test_identify_is_unlabeled_and_uses_identify_profile(client, fake):
+    a = enrolled(client, fake, "An", unit(0))
+    fake.queue(ok_result(unit(0)))
+    r = client.post("/api/identify", files=jpegs(5), data={"true_person_id": str(a)}).json()
+    assert fake.profiles == ["enroll", "identify"]
+    assert r["matched_person_id"] == a and r["matched_name"] == "An" and "correct" not in r
+    att = client.get("/api/attempts").json()[0]
+    assert att["labeled"] is False and att["true_person_id"] is None and att["candidate_ids"] == [a]
+    s = client.get("/api/stats").json()
+    assert s["n_unlabeled"] == 1 and s["n_attempts"] == 0
+
+
+def test_label_rejected_attempt_as_person(client, fake):
+    a = enrolled(client, fake, "An", unit(0))
+    aid = identify(client, fake, fail_result())
+    assert client.get("/api/attempts").json()[0]["candidate_ids"] == [a]
+    r = label(client, aid, a)
+    assert r["labeled"] is True and r["true_person_id"] == a
+    s = client.get("/api/stats").json()
+    assert s["n_unlabeled"] == 0 and s["fta_genuine"] == 1.0
+
+
+def test_label_after_reenroll_is_stale(client, fake):
+    a = enrolled(client, fake, "An", unit(0))
+    aid = identify(client, fake, ok_result(unit(0)))
+    rid = identify(client, fake, fail_result())
+    fake.queue(ok_result(unit(1)))
+    client.post(f"/api/persons/{a}/enroll", files=jpegs(5))  # đăng ký lại trước khi gắn nhãn
+    label(client, aid, a)
+    label(client, rid, a)
+    atts = {x["id"]: x for x in client.get("/api/attempts").json()}
+    assert atts[aid]["stale"] is True and atts[rid]["stale"] is True
+    s = client.get("/api/stats").json()
+    assert s["stale_attempts"] == 2 and s["n_genuine"] == 0 and s["fta_genuine"] is None
+
+
+def test_unlabel_and_stranger_label(client, fake):
+    enrolled(client, fake, "An", unit(0))
+    aid = identify(client, fake, ok_result(unit(0)))
+    r = client.patch(f"/api/attempts/{aid}", json={"true_person_id": 999})
+    assert r.status_code == 400 and r.json()["code"] == "INVALID_LABEL"
+    assert client.get("/api/stats").json()["n_unlabeled"] == 1
+    label(client, aid, None)
+    assert client.get("/api/stats").json()["n_unlabeled"] == 0
+    r = client.patch(f"/api/attempts/{aid}", json={"labeled": False}).json()
+    assert r["labeled"] is False and r["true_person_id"] is None
+    assert client.get("/api/stats").json()["n_unlabeled"] == 1
+
+
+def test_old_labeled_row_still_relabelable(client, fake):
+    a = enrolled(client, fake, "An", unit(0))
+    tid = client.app.state.repo.current_templates("test-v1")[a][0]
+    repo = client.app.state.repo
+    aid = repo.add_attempt(model_version="test-v1", true_person_id=None, status="scored", reject_reason=None,
+                           query_embedding=unit(0), query_norm=30.0, top1_person_id=a, top1_score=0.9,
+                           scores=[ScoreEntry(a, tid, 0.9)], threshold_at_time=0.4, image_path=None)
+    att = client.get("/api/attempts").json()[0]
+    assert att["labeled"] is True and att["candidate_ids"] == [a]
+    label(client, aid, a)
+    assert repo.get_attempt(aid)["label_template_id"] == tid
+    assert client.get("/api/stats").json()["n_genuine"] == 1

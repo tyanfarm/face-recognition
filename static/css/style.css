@@ -37,3 +37,6 @@ th { color:var(--muted); font-weight:500; }
 .error { color:var(--bad); }
 .hidden { display:none !important; }
 .row.nowrap { flex-wrap:nowrap; }
+.banner { padding:10px 14px; border-radius:8px; font-weight:600; margin-bottom:10px; }
+.banner.warn { background:#fee2e2; border:1px solid #fca5a5; color:#991b1b; }
+tr.unlabeled { background:#fef9c3; }

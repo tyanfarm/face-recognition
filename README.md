@@ -4,7 +4,8 @@ Demo trên trình duyệt để đo độ chính xác nhận diện khuôn mặt
 
 - MediaPipe hướng dẫn người dùng đặt mặt vào khung. Khi mặt đã ổn định, trình duyệt gửi 5 frame cách nhau lên server.
 - Server chạy SCRFD-10G và AdaFace IR-101 WebFace12M (ONNX), lưu một template cho mỗi người.
-- Mỗi lần quét nhận diện được ghi log kèm nhãn đúng. Trang thống kê tính FAR, FRR, EER và FTA từ log đó.
+- Đăng ký kiểm tra chặt (mặt trong oval, nhìn thẳng). Nhận diện kiểm tra lỏng: mặt ở đâu trong khung cũng được, ngồi xa/gần, hơi nghiêng; hệ thống tự thử lại đến khi nhận ra.
+- Mỗi lần gửi ảnh nhận diện được ghi log **chưa gắn nhãn**. Gắn nhãn đúng ở trang Thống kê; FAR, FRR, EER và FTA chỉ tính từ các lần đã gắn nhãn.
 
 Thiết kế: [docs/superpowers/specs/2026-12-10-face-recognition-eval-design.md](docs/superpowers/specs/2026-12-10-face-recognition-eval-design.md)
 
@@ -48,6 +49,10 @@ Test `test_real_same_face_scores_higher_than_other` dùng model thật, giúp ph
 
 Phần camera không có unit test. Cần tự kiểm tra bằng tay:
 
+Trang **Đăng ký**:
+
+- **Vạch chân tóc:** trong oval có vạch răng cưa chữ V; đặt chân tóc lên vạch thì mặt vừa cỡ và đúng độ cao.
+- **Người phía sau:** người ở xa phía sau (mặt nhỏ hơn 0.6 lần mặt chính) không làm hiện "Chỉ một người trong khung".
 - **Hướng dẫn:**
   - Không có mặt → "Đưa khuôn mặt vào khung".
   - Mặt lệch sang trái màn hình → "Dịch sang phải".
@@ -57,16 +62,27 @@ Phần camera không có unit test. Cần tự kiểm tra bằng tay:
 - **Gửi ảnh:** mỗi lần quét chỉ gửi đúng 1 request, tối đa 5 frame (xem DevTools → Network). Ảnh gửi đi không bị lật.
 - **Lỗi:** dừng server thì trang hiện thông báo lỗi và nút "Quét lại".
 
+Trang **Nhận diện**:
+
+- Ngồi lệch khung, xa hơn một chút hoặc quay đầu khoảng 20° → vẫn nhận ra, không có oval hay yêu cầu dịch chuyển.
+- Người ngồi phía sau (mặt nhỏ hơn 0.6 lần mặt chính, `background_ratio`) bị bỏ qua, vẫn nhận diện bình thường.
+- Người thứ hai ngồi cạnh, cùng khoảng cách → khung đỏ quanh cả hai mặt và thanh cảnh báo; DevTools → Network không có request `/api/identify` khi có 2 mặt; người kia rời đi → tiếp tục.
+- Người chưa đăng ký → "Không nhận ra" sau 3 lần gửi có điểm (3 request).
+- Che camera 30 giây → "Không nhận diện được, hãy thử lại"; nếu lúc hết giờ có 2 mặt → "Không nhận diện được: có nhiều hơn một khuôn mặt".
+- Trang Đăng ký vẫn như cũ (oval, hướng dẫn chặt).
+
 ## Quy trình đánh giá gợi ý
 
 1. Ở trang **Đăng ký**, đăng ký mỗi người một lần, đủ sáng, nhìn thẳng.
-2. Ở trang **Nhận diện**, chọn đúng người đang test và quét **ít nhất 10 lần mỗi người**, đổi điều kiện mỗi lần: ánh sáng, xa/gần, đeo kính, thời điểm khác nhau.
-3. Dùng **ít nhất 3 người lạ** (không đăng ký), chọn nhãn "Người lạ". Đây là nguồn điểm impostor chính để đo FAR.
-4. Ở trang **Thống kê**:
+2. Ở trang **Nhận diện**, bấm "Bắt đầu nhận diện" và chạy **ít nhất 10 phiên mỗi người**, đổi điều kiện mỗi lần: ánh sáng, xa/gần, đeo kính, thời điểm khác nhau. Không cần chọn trước ai đang test.
+3. Dùng **ít nhất 3 người lạ** (không đăng ký). Đây là nguồn điểm impostor chính để đo FAR.
+4. Ở trang **Thống kê**, bật "Chỉ hiện lần quét chưa gắn nhãn" và gắn nhãn từng lần: chọn đúng người, hoặc "Người lạ". Lần chưa gắn nhãn không tính vào thống kê. Nên gắn nhãn ngay sau mỗi buổi test, khi còn nhớ ai đã ngồi trước camera.
+5. Ở trang **Thống kê**:
    - Xem histogram genuine và impostor tách nhau đến đâu.
    - Đọc EER và ngưỡng tại FAR mục tiêu.
    - Sửa nhãn sai, loại các lần quét hỏng.
-5. Chú ý cảnh báo cỡ mẫu. Với N điểm impostor, không đo được FAR thấp hơn khoảng 1/N.
+6. Chú ý cảnh báo cỡ mẫu. Với N điểm impostor, không đo được FAR thấp hơn khoảng 1/N.
+7. Thống kê tính theo **từng lần gửi ảnh**. Một phiên thử lại tối đa 3 lần có điểm, nên người lạ có tới 3 cơ hội vượt ngưỡng: tỉ lệ nhận nhầm theo phiên cao hơn FAR theo lần gửi hiển thị ở đây.
 
 Lưu ý:
 - Đăng ký lại một người sẽ thay template của họ. Các lần quét dùng template cũ được đánh dấu "template cũ" và bị loại khỏi thống kê.

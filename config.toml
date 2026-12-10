@@ -5,6 +5,9 @@ det_count_thresh = 0.5
 min_face_px = 80
 top_k_frames = 3
 min_good_frames = 2
+identify_min_face_px = 40       # chỉ dùng cho nhận diện
+identify_min_good_frames = 2    # chỉ dùng cho nhận diện
+background_ratio = 0.6         # đăng ký + nhận diện: mặt hẹp hơn 0.6 × mặt chính = người phía sau, bỏ qua
 max_images = 8
 det_size = 640
 providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]

@@ -15,11 +15,14 @@ def jpeg_bytes() -> bytes:
 
 
 class FakeDetector:
-    """Trả về đúng một mặt rõ, đủ lớn cho mọi ảnh."""
+    """Trả về đúng một mặt rõ cho mọi ảnh; face_w = chiều rộng bbox (mặc định đủ lớn)."""
+
+    def __init__(self, face_w: float = 260):
+        self.face_w = face_w
 
     def detect(self, img, thresh):
         kps = ARCFACE_TEMPLATE * 2 + np.array([200, 100], np.float32)
-        return [Detection(np.array([180, 80, 440, 360], np.float32), kps, 0.9)]
+        return [Detection(np.array([180, 80, 180 + self.face_w, 360], np.float32), kps, 0.9)]
 
 
 class FakeEmbedder:
@@ -41,8 +44,34 @@ class FakeEmbedder:
         return out
 
 
-def make_pipeline(norms):
-    return FacePipeline.from_parts(Settings(), FakeDetector(), FakeEmbedder(norms))
+def make_pipeline(norms, face_w: float = 260):
+    return FacePipeline.from_parts(Settings(), FakeDetector(face_w), FakeEmbedder(norms))
+
+
+def test_identify_profile_accepts_smaller_face():
+    p = make_pipeline(norms=[30] * 10, face_w=50)
+    assert not p.process([jpeg_bytes()] * 5).aggregate.ok
+    assert p.process([jpeg_bytes()] * 5, profile="identify").aggregate.ok
+
+
+class TwoFaceDetector(FakeDetector):
+    """Mặt chính 260 px + một mặt nền nhỏ (60 px) điểm cao hơn."""
+
+    def detect(self, img, thresh):
+        main = super().detect(img, thresh)[0]
+        bg = Detection(np.array([10, 10, 70, 70], np.float32), main.kps.copy(), 0.95)
+        return [bg, main]
+
+
+def test_both_profiles_ignore_background_face():
+    p = FacePipeline.from_parts(Settings(), TwoFaceDetector(), FakeEmbedder([30] * 10))
+    assert p.process([jpeg_bytes()] * 5).aggregate.ok
+    assert p.process([jpeg_bytes()] * 5, profile="identify").aggregate.ok
+
+
+def test_unknown_profile_raises():
+    with pytest.raises(ValueError):
+        make_pipeline(norms=[30]).process([jpeg_bytes()], profile="x")
 
 
 def test_corrupt_image_rejected_others_processed():

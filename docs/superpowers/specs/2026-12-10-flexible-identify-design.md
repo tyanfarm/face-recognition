@@ -23,6 +23,14 @@ name or "unknown".
 ## Non-goals
 
 - More than one face in frame: not searched; nothing is sent (see the multi-face notice below).
+  **Background faces don't count** (added after first real-camera test, where a colleague behind the user got
+  every attempt rejected): a face narrower than `background_ratio = 0.6` × the widest face is treated as background
+  and ignored, on both server (SCRFD) and client (MediaPipe, `numFaces: 4`), for **both enroll and identify**
+  (enroll was blocked the same way). Only a comparably sized second face counts as "more than one face".
+  The embedding only ever uses the aligned 112×112 crop of the main face, so background faces cannot leak in.
+- Enroll oval gets a V-shaped zigzag "put your hairline here" guide inside its upper part (`hairlinePath` in
+  `guidance.js`), placed where the top of the face landmarks sits when the face is 0.85 × the oval width and centred.
+  Visual only; it changes colour with the oval and adds no check.
 - Always-on monitoring of a room, multiple people, long-range (> ~2 m) recognition, liveness / anti-spoofing.
 - Changing the registration flow or its strict checks.
 - Session-level statistics (stats stay per attempt).
@@ -78,7 +86,7 @@ Looser evaluator `evaluateLoose()` in `guidance.js` (pure, unit-tested); enroll'
 |---|---|
 | Faces | exactly 1 (0 → "Không thấy khuôn mặt", ≥2 → "Chỉ một người trong khung") |
 | Position | anywhere, face box fully inside the frame |
-| Size | face width ≥ 12% of frame width (~77 px at 640×480) |
+| Size | face width ≥ 7% of frame width (~45 px at 640×480; seated up to ~1.5 m; server floor 40 px) |
 | Pose | \|yaw\| ≤ 30°, \|pitch\| ≤ 25°, \|roll\| ≤ 25° |
 | Brightness | 50–220 |
 | Sharpness | ≥ 30 (half of enroll) |
