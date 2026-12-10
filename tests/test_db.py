@@ -1,0 +1,81 @@
+import sqlite3
+
+import numpy as np
+import pytest
+
+from app.db import Repo
+from app.matcher import ScoreEntry
+from tests.conftest import unit
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return Repo(tmp_path / "t.db")
+
+
+def _attempt(repo, pid, **kw):
+    args = dict(model_version="v1", true_person_id=pid, status="scored", reject_reason=None,
+                query_embedding=unit(0), query_norm=30.0, top1_person_id=pid, top1_score=0.9,
+                scores=[ScoreEntry(pid, 1, 0.9)], threshold_at_time=0.4, image_path="x.jpg")
+    args.update(kw)
+    return repo.add_attempt(**args)
+
+
+def test_reenroll_replaces_template(repo):
+    pid = repo.create_person("An")
+    t1 = repo.save_template(pid, "v1", unit(0), 3)
+    t2 = repo.save_template(pid, "v1", unit(1), 3)
+    cur = repo.current_templates("v1")
+    assert cur[pid][0] == t2 != t1 and np.allclose(cur[pid][1], unit(1))
+    assert repo.current_templates("v2") == {}
+
+
+def test_duplicate_name_rejected(repo):
+    repo.create_person("An")
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.create_person(" An ")
+
+
+def test_list_persons_shows_template(repo):
+    a, b = repo.create_person("An"), repo.create_person("Bình")
+    tid = repo.save_template(a, "v1", unit(0), 3)
+    rows = {r["id"]: r for r in repo.list_persons("v1")}
+    assert rows[a]["template_id"] == tid and rows[b]["template_id"] is None and rows[a]["name"] == "An"
+    assert repo.get_person(a)["name"] == "An" and repo.get_person(999) is None
+
+
+def test_delete_person_excludes_attempts(repo):
+    pid = repo.create_person("An")
+    repo.save_template(pid, "v1", unit(0), 3)
+    repo.add_enroll_frame(pid, "enroll/1/a.jpg", True, None, 25.0, 0.9)
+    aid = _attempt(repo, pid)
+    paths = repo.delete_person(pid)
+    assert paths == ["enroll/1/a.jpg"]
+    assert repo.get_attempt(aid)["excluded"] and repo.current_templates("v1") == {}
+    assert repo.get_person(pid) is None
+
+
+def test_attempt_roundtrip_and_order(repo):
+    pid = repo.create_person("An")
+    a1 = _attempt(repo, pid)
+    a2 = _attempt(repo, None, status="rejected", reject_reason="NO_FACE", query_embedding=None,
+                  query_norm=None, top1_person_id=None, top1_score=None, scores=[])
+    rows = repo.list_attempts("v1")
+    assert [r["id"] for r in rows] == [a2, a1]
+    assert rows[1]["scores"] == [ScoreEntry(pid, 1, 0.9)] and rows[0]["scores"] == []
+    assert not rows[1]["excluded"] and rows[0]["reject_reason"] == "NO_FACE"
+
+
+def test_update_attempt_label_to_unknown(repo):
+    pid = repo.create_person("An")
+    aid = _attempt(repo, pid)
+    repo.update_attempt(aid, excluded=True)
+    assert repo.get_attempt(aid)["true_person_id"] == pid and repo.get_attempt(aid)["excluded"]
+    repo.update_attempt(aid, true_person_id=None)
+    assert repo.get_attempt(aid)["true_person_id"] is None
+
+
+def test_person_ids_not_reused_after_delete(repo):
+    a = repo.create_person("An")
+    repo.delete_person(a)
+    assert repo.create_person("Bình") != a
