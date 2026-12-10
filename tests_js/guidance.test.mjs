@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   CFG, MESSAGES, evaluate, Debouncer, HoldTimer, selectFrames, poseFromMatrix, boxFromLandmarks,
+  LOOSE, LOOSE_MESSAGES, evaluateLoose,
 } from "../static/js/guidance.js";
 
 const face = (cx, cy, w, pose = { yaw: 0, pitch: 0, roll: 0 }) =>
@@ -84,4 +85,29 @@ test("poseFromMatrix yaw 30deg", () => {
 test("boxFromLandmarks", () => {
   assert.deepEqual(boxFromLandmarks([{ x: .2, y: .3 }, { x: .6, y: .1 }, { x: .4, y: .7 }]),
                    { x1: .2, y1: .1, x2: .6, y2: .7 });
+});
+
+test("loose: off-centre and moderate turn are OK", () => {
+  assert.equal(evaluateLoose({ faces: [face(.2, .3, .2, { yaw: 25, pitch: 20, roll: 20 })], ...ok }).code, "OK");
+});
+
+test("loose: priorities", () => {
+  assert.equal(evaluateLoose({ faces: [], ...ok }).code, "NO_FACE");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3), face(.2, .2, .1)], ...ok }).code, "MULTI");
+  assert.equal(evaluateLoose({ faces: [face(.05, .5, .2)], ...ok }).code, "EDGE");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .1)], ...ok }).code, "FAR");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3, { yaw: 35, pitch: 0, roll: 0 })], ...ok }).code, "POSE");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3)], brightness: 40, sharpness: 200 }).code, "DARK");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3)], brightness: 230, sharpness: 200 }).code, "BRIGHT");
+  assert.equal(evaluateLoose({ faces: [face(.5, .5, .3)], brightness: 120, sharpness: 20 }).code, "BLUR");
+});
+
+test("loose: every code has a message; multi copy", () => {
+  for (const c of ["NO_FACE", "MULTI", "EDGE", "FAR", "POSE", "DARK", "BRIGHT", "BLUR", "OK"]) assert.ok(LOOSE_MESSAGES[c]);
+  assert.equal(LOOSE_MESSAGES.MULTI, "Có nhiều hơn một khuôn mặt — chỉ để một người trong khung");
+  assert.equal(LOOSE.minWidth, 0.12);
+});
+
+test("strict evaluate unchanged for the same off-centre face", () => {
+  assert.notEqual(evaluate({ faces: [face(.2, .3, .2)], ...ok }).code, "OK");
 });

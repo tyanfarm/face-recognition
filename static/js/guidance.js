@@ -121,3 +121,47 @@ export function selectFrames(cands, k, minGap) {
   }
   return chosen.sort((a, b) => a.idx - b.idx);
 }
+
+// ---------- Chế độ nhận diện: kiểm tra lỏng, không oval, không yêu cầu căn vị trí ----------
+
+export const LOOSE = {
+  minWidth: 0.12, // bề rộng mặt / bề rộng khung hình
+  maxYaw: 30,
+  maxPitch: 25,
+  maxRoll: 25,
+  minBrightness: 50,
+  maxBrightness: 220,
+  minSharpness: 30,
+  settleMs: 300,
+  collectMs: 1000,
+  loseMs: 300,
+  nFrames: 5,
+  minGap: 4,
+};
+
+export const LOOSE_MESSAGES = {
+  NO_FACE: "Không thấy khuôn mặt",
+  MULTI: "Có nhiều hơn một khuôn mặt — chỉ để một người trong khung",
+  EDGE: "Khuôn mặt bị khuất mép khung",
+  FAR: "Ngồi gần camera hơn một chút",
+  POSE: "Hãy nhìn về phía camera",
+  DARK: MESSAGES.DARK,
+  BRIGHT: MESSAGES.BRIGHT,
+  BLUR: MESSAGES.BLUR,
+  OK: "Đang nhận diện…",
+};
+
+/** Đánh giá lỏng cho nhận diện: mặt ở đâu trong khung cũng được, miễn đủ lớn, đủ thẳng, đủ sáng, đủ nét. */
+export function evaluateLoose({ faces, brightness, sharpness }, cfg = LOOSE) {
+  if (!faces || faces.length === 0) return { code: "NO_FACE" };
+  if (faces.length > 1) return { code: "MULTI" };
+  const { box, pose } = faces[0];
+  if (box.x1 < 0 || box.y1 < 0 || box.x2 > 1 || box.y2 > 1) return { code: "EDGE" };
+  if (box.x2 - box.x1 < cfg.minWidth) return { code: "FAR" };
+  if (pose && (Math.abs(pose.yaw) > cfg.maxYaw || Math.abs(pose.pitch) > cfg.maxPitch ||
+               Math.abs(pose.roll) > cfg.maxRoll)) return { code: "POSE" };
+  if (brightness != null && brightness < cfg.minBrightness) return { code: "DARK" };
+  if (brightness != null && brightness > cfg.maxBrightness) return { code: "BRIGHT" };
+  if (sharpness != null && sharpness < cfg.minSharpness) return { code: "BLUR" };
+  return { code: "OK" };
+}
