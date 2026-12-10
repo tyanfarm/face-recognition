@@ -1,7 +1,9 @@
-// Camera + MediaPipe Face Landmarker + vẽ oval + gom frame. Dùng chung cho Đăng ký và Nhận diện.
+// Camera + MediaPipe Face Landmarker + gom frame. Dùng chung cho Đăng ký (mode "enroll": oval, hướng dẫn chặt)
+// và Nhận diện (mode "identify": kiểm tra lỏng, không oval, khung quanh từng mặt).
 import { FilesetResolver, FaceLandmarker } from "/vendor/tasks-vision/vision_bundle.mjs";
 import {
   CFG, MESSAGES, evaluate, Debouncer, HoldTimer, selectFrames, poseFromMatrix, boxFromLandmarks,
+  LOOSE, LOOSE_MESSAGES, evaluateLoose,
 } from "./guidance.js";
 
 const PROC_INTERVAL_MS = 1000 / 15; // xử lý tối đa ~15 fps
@@ -53,14 +55,16 @@ function measure(imgData) {
 }
 
 export class FaceCapture {
-  constructor(videoEl, overlayCanvas, { onGuide, onFrames }) {
+  constructor(videoEl, overlayCanvas, { onGuide, onFrames, onFaces, mode = "enroll" }) {
+    this.mode = mode;
+    this.onFaces = onFaces || (() => {});
     this.video = videoEl;
     this.overlay = overlayCanvas;
     this.onGuide = onGuide || (() => {});
     this.onFrames = onFrames || (() => {});
     this.cropCanvas = document.createElement("canvas");
     this.cropCtx = this.cropCanvas.getContext("2d", { willReadFrequently: true });
-    this.state = "idle"; // idle | guide | collect | encode
+    this.state = "idle"; // idle | guide (enroll) | settle (identify) | collect | encode
     this.raf = null;
     this.stream = null;
   }
@@ -91,7 +95,9 @@ export class FaceCapture {
     this.lastLog = 0;
     this.lastVideoTime = -1;
     this.cands = [];
-    this.state = "guide";
+    this.settleStart = null;
+    this.loseSince = null;
+    this.state = this.mode === "identify" ? "settle" : "guide";
     if (!this.raf) this.raf = requestAnimationFrame(t => this._loop(t));
   }
 
@@ -112,7 +118,7 @@ export class FaceCapture {
 
   _loop(now) {
     this.raf = requestAnimationFrame(t => this._loop(t));
-    if (this.state !== "guide" && this.state !== "collect") return;
+    if (this.state !== "guide" && this.state !== "settle" && this.state !== "collect") return;
     if (now - this.lastProc < PROC_INTERVAL_MS) return;
     if (this.video.readyState < 2 || this.video.currentTime === this.lastVideoTime) return;
     this.lastProc = now;
@@ -129,6 +135,7 @@ export class FaceCapture {
     }));
     let brightness = null, sharpness = null;
     if (faces.length === 1) ({ brightness, sharpness } = this._measureFace(faces[0].box));
+    if (this.mode === "identify") { this._processLoose(now, faces, brightness, sharpness); return; }
     const code = evaluate({ faces, brightness, sharpness }).code;
     const shown = this.debouncer.update(code, now);
     const idx = this.procIdx++;
@@ -173,9 +180,49 @@ export class FaceCapture {
     if (now - this.collectStart >= CFG.collectMs) this._finish();
   }
 
+  /** Chế độ nhận diện: settle (mặt hợp lệ liên tục settleMs) → collect (collectMs) → gửi. Nhiều mặt → huỷ ngay. */
+  _processLoose(now, faces, brightness, sharpness) {
+    const code = evaluateLoose({ faces, brightness, sharpness }).code;
+    const idx = this.procIdx++;
+    this.onFaces(faces.length);
+    if (this.state === "idle") return; // onFaces có thể đã kết thúc phiên
+    this._drawBoxes(faces, code);
+    this.onGuide(code, LOOSE_MESSAGES[code]);
+
+    if (this.state === "settle") {
+      if (code !== "OK") { this.settleStart = null; return; }
+      if (this.settleStart === null) this.settleStart = now;
+      if (now - this.settleStart >= LOOSE.settleMs) {
+        this.state = "collect";
+        this.collectStart = now;
+        this.cands = [];
+        this.loseSince = null;
+      }
+      return;
+    }
+
+    // state === "collect"
+    if (code !== "OK") {
+      if (this.loseSince === null) this.loseSince = now;
+      if (code === "MULTI" || now - this.loseSince > LOOSE.loseMs) {
+        console.debug(`[capture] collect aborted: ${code}`);
+        this.cands = [];
+        this.settleStart = null;
+        this.state = "settle";
+      }
+      return;
+    }
+    this.loseSince = null;
+    const pose = faces[0].pose || { yaw: 0, pitch: 0 };
+    const score = sharpness * (1 - (Math.abs(pose.yaw) + Math.abs(pose.pitch)) / 90);
+    this.cands.push({ idx, score, canvas: this._grabFrame() });
+    if (now - this.collectStart >= LOOSE.collectMs) this._finish();
+  }
+
   async _finish() {
     this.state = "encode";
-    const chosen = selectFrames(this.cands, CFG.nFrames, CFG.minGap);
+    const [n, gap] = this.mode === "identify" ? [LOOSE.nFrames, LOOSE.minGap] : [CFG.nFrames, CFG.minGap];
+    const chosen = selectFrames(this.cands, n, gap);
     console.debug(`[capture] collect done: ${this.procIdx} frames processed, ${this.cands.length} candidates, ` +
       `chosen idx=${chosen.map(c => c.idx).join(",")}`);
     this.cands = [];
@@ -210,6 +257,20 @@ export class FaceCapture {
   _clearOverlay() {
     const c = this.overlay;
     c.getContext("2d").clearRect(0, 0, c.width, c.height);
+  }
+
+  /** Khung quanh từng mặt (đã lật như video): xanh khi một mặt hợp lệ, đỏ trong mọi trường hợp khác. */
+  _drawBoxes(faces, code) {
+    const c = this.overlay;
+    const W = c.clientWidth, H = c.clientHeight;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = code === "OK" ? "#22c55e" : "#ef4444";
+    for (const { box } of faces) {
+      ctx.strokeRect((1 - box.x2) * W, box.y1 * H, (box.x2 - box.x1) * W, (box.y2 - box.y1) * H);
+    }
   }
 
   _draw(isOk, progress) {
