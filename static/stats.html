@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thống kê độ chính xác</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="icon" href="data:,">
+  <script src="/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+<header></header>
+<main>
+  <div class="card row">
+    <label>Ngưỡng: <input type="number" id="thr" step="0.01" min="-0.2" max="1" style="width:90px"></label>
+    <label>FAR mục tiêu:
+      <select id="far"><option value="0.001">0.1%</option><option value="0.01" selected>1%</option><option value="0.05">5%</option></select>
+    </label>
+    <button id="reload">Tải lại</button>
+    <span id="err" class="error"></span>
+  </div>
+  <div id="warnings"></div>
+  <div class="stats" id="tiles"></div>
+  <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:16px">
+    <div class="card"><h2>Phân bố điểm: genuine vs impostor</h2><canvas id="hist" height="220"></canvas></div>
+    <div class="card"><h2>FAR / FRR theo ngưỡng</h2><canvas id="curves" height="220"></canvas></div>
+  </div>
+  <div class="card">
+    <h2>Log các lần quét</h2>
+    <table><thead><tr><th>Ảnh</th><th>Thời gian</th><th>Nhãn thật</th><th>Top-1</th><th>Trạng thái</th><th>Loại khỏi thống kê</th></tr></thead>
+      <tbody id="log"></tbody></table>
+  </div>
+</main>
+<script type="module" src="/js/stats.js"></script>
+</body>
+</html>
