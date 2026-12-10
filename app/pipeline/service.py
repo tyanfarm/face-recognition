@@ -36,10 +36,9 @@ class FacePipeline:
         """profile: "enroll" (chặt) hoặc "identify" (mặt nhỏ hơn vẫn nhận)."""
         s = self.settings
         if profile == "enroll":
-            min_face_px, min_good, bg_ratio = s.min_face_px, s.min_good_frames, None
+            min_face_px, min_good = s.min_face_px, s.min_good_frames
         elif profile == "identify":
-            min_face_px, min_good, bg_ratio = (s.identify_min_face_px, s.identify_min_good_frames,
-                                               s.identify_background_ratio)
+            min_face_px, min_good = s.identify_min_face_px, s.identify_min_good_frames
         else:
             raise ValueError(f"profile không hợp lệ: {profile!r}")
         frames: list[FrameResult] = []
@@ -49,7 +48,7 @@ class FacePipeline:
             if img is None:
                 frames.append(FrameResult(i, False, RejectCode.INVALID_IMAGE))
                 continue
-            code, det = check_detections(self.detector.detect(img, s.det_count_thresh), s, min_face_px, bg_ratio)
+            code, det = check_detections(self.detector.detect(img, s.det_count_thresh), s, min_face_px, s.background_ratio)
             if code is not None:
                 frames.append(FrameResult(i, False, code))
                 continue

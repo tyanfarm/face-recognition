@@ -3,11 +3,10 @@
 import { FilesetResolver, FaceLandmarker } from "/vendor/tasks-vision/vision_bundle.mjs";
 import {
   CFG, MESSAGES, evaluate, Debouncer, HoldTimer, selectFrames, poseFromMatrix, boxFromLandmarks,
-  LOOSE, LOOSE_MESSAGES, evaluateLoose, foregroundFaces,
+  LOOSE, LOOSE_MESSAGES, evaluateLoose, foregroundFaces, hairlinePath,
 } from "./guidance.js";
 
 const PROC_INTERVAL_MS = 1000 / 15; // xử lý tối đa ~15 fps
-const OVAL_ASPECT = 1.3; // chiều cao / chiều rộng oval
 const CROP_W = 128; // crop mặt để đo độ sáng / độ nét
 
 let landmarkerPromise = null;
@@ -140,14 +139,15 @@ export class FaceCapture {
       this._processLoose(now, fg, faces.length - fg.length, brightness, sharpness);
       return;
     }
-    if (faces.length === 1) ({ brightness, sharpness } = this._measureFace(faces[0].box));
+    const fg = foregroundFaces(faces); // bỏ người phía sau; evaluate cũng lọc như vậy
+    if (fg.length === 1) ({ brightness, sharpness } = this._measureFace(fg[0].box));
     const code = evaluate({ faces, brightness, sharpness }).code;
     const shown = this.debouncer.update(code, now);
     const idx = this.procIdx++;
 
-    if (now - this.lastLog > 1000 && faces.length === 1) {
+    if (now - this.lastLog > 1000 && fg.length === 1) {
       this.lastLog = now;
-      const p = faces[0].pose || {};
+      const p = fg[0].pose || {};
       console.debug(`[capture] code=${code} brightness=${brightness?.toFixed(0)} sharpness=${sharpness?.toFixed(0)} ` +
         `yaw=${p.yaw?.toFixed(1)} pitch=${p.pitch?.toFixed(1)} roll=${p.roll?.toFixed(1)}`);
     }
@@ -176,7 +176,7 @@ export class FaceCapture {
       return;
     }
     if (code === "OK") {
-      const pose = faces[0].pose || { yaw: 0, pitch: 0 };
+      const pose = fg[0].pose || { yaw: 0, pitch: 0 };
       const score = sharpness * (1 - (Math.abs(pose.yaw) + Math.abs(pose.pitch)) / 90);
       this.cands.push({ idx, score, canvas: this._grabFrame() });
     }
@@ -290,7 +290,7 @@ export class FaceCapture {
     const ctx = c.getContext("2d");
     ctx.clearRect(0, 0, W, H);
     const cx = CFG.oval.cx * W, cy = CFG.oval.cy * H;
-    const rx = CFG.oval.w * W / 2, ry = rx * OVAL_ASPECT;
+    const rx = CFG.oval.w * W / 2, ry = rx * CFG.oval.aspect;
     // làm tối vùng ngoài oval
     ctx.save();
     ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -303,6 +303,12 @@ export class FaceCapture {
     ctx.strokeStyle = isOk ? "#22c55e" : "#ef4444";
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // vạch răng cưa chữ V: đặt chân tóc lên đây
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    hairlinePath(W, H).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.stroke();
     if (progress > 0) {
       ctx.lineWidth = 8;

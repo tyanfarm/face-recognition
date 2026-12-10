@@ -17,8 +17,8 @@ def check_detections(dets: list[Detection], s: Settings, min_face_px: int | None
     """dets: kết quả detector gọi với thresh = det_count_thresh (mọi mặt ≥ ngưỡng này đều được đếm).
 
     min_face_px: None → s.min_face_px (đăng ký); nhận diện truyền s.identify_min_face_px.
-    background_ratio: None → mọi mặt đều đếm (đăng ký). Nhận diện: mặt hẹp hơn ratio × mặt lớn nhất
-    được coi là người phía sau và bỏ qua; mặt chính là mặt lớn nhất.
+    background_ratio: None → mọi mặt đều đếm. Pipeline truyền s.background_ratio: mặt hẹp hơn ratio × mặt
+    lớn nhất được coi là người phía sau và bỏ qua; mặt chính là mặt lớn nhất.
     """
     counted = [d for d in dets if d.score >= s.det_count_thresh]
     if counted and background_ratio is not None:

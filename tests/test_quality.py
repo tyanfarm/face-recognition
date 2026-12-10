@@ -74,22 +74,22 @@ def test_identify_min_face_px_override():
 def test_identify_ignores_much_smaller_background_face():
     # người ngồi trước camera 151 px, đồng nghiệp phía sau 56 px nhưng điểm detector cao hơn
     code, d = check_detections([D(0.86, 56), D(0.73, 151)], S, min_face_px=40,
-                               background_ratio=S.identify_background_ratio)
+                               background_ratio=S.background_ratio)
     assert code is None and float(d.bbox[2] - d.bbox[0]) == 151
 
 
 def test_identify_comparable_second_face_is_multiple():
     assert check_detections([D(0.9, 150), D(0.8, 100)], S, min_face_px=40,
-                            background_ratio=S.identify_background_ratio)[0] == RejectCode.MULTIPLE_FACES
+                            background_ratio=S.background_ratio)[0] == RejectCode.MULTIPLE_FACES
 
 
 def test_identify_side_desk_colleague_at_52_percent_is_background():
     # ca thực tế: người 109 px, đồng nghiệp bàn bên 57 px
     code, d = check_detections([D(0.85, 109), D(0.84, 57)], S, min_face_px=40,
-                               background_ratio=S.identify_background_ratio)
+                               background_ratio=S.background_ratio)
     assert code is None and float(d.bbox[2] - d.bbox[0]) == 109
 
 
-def test_enroll_still_rejects_background_face():
-    assert S.identify_background_ratio == 0.6
+def test_no_ratio_counts_every_face():
+    assert S.background_ratio == 0.6
     assert check_detections([D(0.86, 56), D(0.73, 151)], S)[0] == RejectCode.MULTIPLE_FACES

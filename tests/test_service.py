@@ -63,9 +63,9 @@ class TwoFaceDetector(FakeDetector):
         return [bg, main]
 
 
-def test_identify_profile_ignores_background_face():
+def test_both_profiles_ignore_background_face():
     p = FacePipeline.from_parts(Settings(), TwoFaceDetector(), FakeEmbedder([30] * 10))
-    assert p.process([jpeg_bytes()] * 5).aggregate.ok is False
+    assert p.process([jpeg_bytes()] * 5).aggregate.ok
     assert p.process([jpeg_bytes()] * 5, profile="identify").aggregate.ok
 
 

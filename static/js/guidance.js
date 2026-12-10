@@ -1,7 +1,12 @@
 // Logic hướng dẫn đặt khuôn mặt — thuần, không đụng DOM (test bằng `node --test`).
 
+/** Mặt hẹp hơn tỉ lệ này × mặt lớn nhất = người phía sau, bỏ qua (cả đăng ký và nhận diện; khớp server). */
+export const BACKGROUND_RATIO = 0.6;
+
 export const CFG = {
-  oval: { cx: 0.5, cy: 0.45, w: 0.45 }, // toạ độ chuẩn hoá theo khung hình (đã mirror)
+  oval: { cx: 0.5, cy: 0.45, w: 0.45, aspect: 1.3 }, // toạ độ chuẩn hoá theo khung hình (đã mirror); aspect = cao/rộng
+  // Vạch răng cưa chỉ chỗ đặt chân tóc: đỉnh hộp landmark (≈ chân tóc) khi mặt rộng targetRatio × oval, ở giữa oval.
+  hairline: { targetRatio: 0.85, faceAspect: 1.25, span: 0.6, teeth: 5, depth: 0.06 },
   maxOffset: 0.08,
   minRatio: 0.70,
   maxRatio: 1.05,
@@ -62,8 +67,9 @@ export function boxFromLandmarks(lms) {
  * mirror=true: video hiển thị dạng gương, nên lật trục x trước khi so với oval
  * để "trái/phải" khớp với hình người dùng nhìn thấy.
  */
-export function evaluate({ faces, brightness, sharpness }, cfg = CFG, mirror = true) {
-  if (!faces || faces.length === 0) return { code: "NO_FACE" };
+export function evaluate({ faces: all, brightness, sharpness }, cfg = CFG, mirror = true) {
+  const faces = foregroundFaces(all);
+  if (faces.length === 0) return { code: "NO_FACE" };
   if (faces.length > 1) return { code: "MULTI" };
   const { box, pose } = faces[0];
   const x1 = mirror ? 1 - box.x2 : box.x1;
@@ -83,6 +89,19 @@ export function evaluate({ faces, brightness, sharpness }, cfg = CFG, mirror = t
   if (brightness != null && brightness > cfg.maxBrightness) return { code: "BRIGHT" };
   if (sharpness != null && sharpness < cfg.minSharpness) return { code: "BLUR" };
   return { code: "OK" };
+}
+
+/**
+ * Điểm [x, y] (pixel canvas) của vạch răng cưa chữ V chỉ chỗ đặt chân tóc, nằm trong nửa trên oval.
+ * Đặt chân tóc lên vạch → mặt vừa cỡ và đúng độ cao.
+ */
+export function hairlinePath(W, H, cfg = CFG) {
+  const { oval, hairline: h } = cfg;
+  const ovalW = oval.w * W, cx = oval.cx * W, cy = oval.cy * H;
+  const faceW = h.targetRatio * ovalW;
+  const y0 = cy - 0.5 * h.faceAspect * faceW;
+  const span = h.span * faceW, depth = h.depth * faceW, n = 2 * h.teeth;
+  return Array.from({ length: n + 1 }, (_, i) => [cx - span / 2 + (i * span) / n, i % 2 ? y0 + depth : y0]);
 }
 
 /** Chỉ đổi mã hiển thị khi mã mới giữ liên tục ≥ ms (mã đầu tiên hiện ngay). */
@@ -125,7 +144,7 @@ export function selectFrames(cands, k, minGap) {
 // ---------- Chế độ nhận diện: kiểm tra lỏng, không oval, không yêu cầu căn vị trí ----------
 
 export const LOOSE = {
-  backgroundRatio: 0.6, // mặt hẹp hơn 0.6 × mặt lớn nhất = người phía sau, bỏ qua (khớp server)
+  backgroundRatio: BACKGROUND_RATIO,
   minWidth: 0.07, // bề rộng mặt / bề rộng khung hình (~45 px ở 640 px, ngồi tới ~1.5 m; server chặn ở 40 px)
   maxYaw: 30,
   maxPitch: 25,
@@ -153,7 +172,7 @@ export const LOOSE_MESSAGES = {
 };
 
 /** Bỏ các mặt nền (hẹp hơn backgroundRatio × mặt lớn nhất); trả về theo bề rộng giảm dần. */
-export function foregroundFaces(faces, ratio = LOOSE.backgroundRatio) {
+export function foregroundFaces(faces, ratio = BACKGROUND_RATIO) {
   if (!faces || faces.length === 0) return [];
   const w = f => f.box.x2 - f.box.x1;
   const widest = Math.max(...faces.map(w));
