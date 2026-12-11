@@ -34,7 +34,10 @@ def _wrap(a: float) -> float:
 def estimate_pose(kps: np.ndarray, img_w: int, img_h: int) -> Pose:
     pts = np.asarray(kps, np.float64).reshape(5, 2)
     f = float(max(img_w, img_h))
-    K = np.array([[f, 0, img_w / 2], [0, f, img_h / 2], [0, 0, 1]], np.float64)
+    # Principal point at the landmark centroid: the pose is relative to the line of sight, so a frontal
+    # face off the image centre is not read as turned (spec §5.1 step 5 is appearance-based too).
+    pcx, pcy = pts.mean(0)
+    K = np.array([[f, 0, pcx], [0, f, pcy], [0, 0, 1]], np.float64)
     ok, rvec, _ = cv2.solvePnP(MODEL_5PT, pts, K, None, flags=cv2.SOLVEPNP_EPNP)
     if not ok:
         yaw = pitch = 90.0

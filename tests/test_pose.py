@@ -17,3 +17,10 @@ def project(yaw, pitch, roll, w=640, h=480):
 def test_pose_round_trip(yaw, pitch, roll):
     p = estimate_pose(project(yaw, pitch, roll), 640, 480)
     assert abs(abs(p.yaw) - abs(yaw)) < 3 and abs(abs(p.pitch) - abs(pitch)) < 3 and abs(abs(p.roll) - abs(roll)) < 3
+
+
+def test_off_centre_frontal_face_reads_as_frontal():
+    from app.pipeline.preprocess import ARCFACE_TEMPLATE
+    kps = (ARCFACE_TEMPLATE - 56.0) * 3.0 + np.array([520.0, 240.0], np.float32)   # far right of a 640x480 frame
+    p = estimate_pose(kps, 640, 480)
+    assert abs(p.yaw) < 5 and abs(p.pitch) < 8

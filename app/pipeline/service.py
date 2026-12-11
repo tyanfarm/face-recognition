@@ -1,15 +1,12 @@
-"""FacePipeline: decode → detect → cổng chất lượng → align → embed (1 batch) → gộp."""
+"""FacePipeline: hai bước detect (SCRFD) và embed (AdaFace, 1 batch)."""
 from __future__ import annotations
 
-import cv2
 import numpy as np
 
 from ..config import Settings
-from .detector import ScrfdDetector
+from .detector import Detection, ScrfdDetector
 from .embedder import AdaFaceEmbedder
-from .preprocess import align_face, to_model_input
-from .quality import aggregate, check_detections
-from .types import FrameResult, ProcessResult, RejectCode
+from .preprocess import to_model_input
 
 
 class FacePipeline:
@@ -32,37 +29,17 @@ class FacePipeline:
     def info(self) -> dict:
         return {"model_version": self.settings.model_version, "provider": self.embedder.provider}
 
-    def process(self, images: list[bytes], profile: str = "enroll") -> ProcessResult:
-        """profile: "enroll" (chặt) hoặc "identify" (mặt nhỏ hơn vẫn nhận)."""
-        s = self.settings
-        if profile == "enroll":
-            min_face_px, min_good = s.min_face_px, s.min_good_frames
-        elif profile == "identify":
-            min_face_px, min_good = s.identify_min_face_px, s.identify_min_good_frames
-        else:
-            raise ValueError(f"profile không hợp lệ: {profile!r}")
-        frames: list[FrameResult] = []
-        pending: list[tuple[FrameResult, np.ndarray]] = []
-        for i, data in enumerate(images):
-            img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR) if data else None
-            if img is None:
-                frames.append(FrameResult(i, False, RejectCode.INVALID_IMAGE))
-                continue
-            code, det = check_detections(self.detector.detect(img, s.det_count_thresh), s, min_face_px, s.background_ratio)
-            if code is not None:
-                frames.append(FrameResult(i, False, code))
-                continue
-            fr = FrameResult(i, True, None, det_score=det.score)
-            frames.append(fr)
-            pending.append((fr, to_model_input(align_face(img, det.kps))))
+    def detect(self, img: np.ndarray) -> list[Detection]:
+        return self.detector.detect(img, self.settings.det_count_thresh)
 
-        if pending:
-            raw = self.embedder.embed(np.stack([x for _, x in pending]))
-            for (fr, _), e in zip(pending, raw):
-                norm = float(np.linalg.norm(e))
-                fr.norm = norm
-                if norm < s.min_norm or norm == 0.0:
-                    fr.ok, fr.reason = False, RejectCode.LOW_QUALITY
-                else:
-                    fr.embedding = (e / norm).astype(np.float32)
-        return ProcessResult(frames, aggregate(frames, s.top_k_frames, min_good))
+    def embed(self, aligned: list[np.ndarray]) -> list[tuple[np.ndarray, float]]:
+        """Crop 112×112 BGR → [(vector L2-normalize float32, norm thô)], một batch ONNX mỗi lần gọi."""
+        if not aligned:
+            return []
+        raw = self.embedder.embed(np.stack([to_model_input(a) for a in aligned]))
+        out = []
+        for e in raw:
+            norm = float(np.linalg.norm(e))
+            v = (e / norm).astype(np.float32) if norm > 0 else np.zeros_like(e, dtype=np.float32)
+            out.append((v, norm))
+        return out
