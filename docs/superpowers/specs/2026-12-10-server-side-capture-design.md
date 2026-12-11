@@ -79,6 +79,7 @@ Header: x-api-key: <key>
 | `overwrite` | enroll | `false` | user đã có template mà `false` thì gửi `error FACE_EXISTS` rồi đóng ngay |
 | `top_k` | search | `5` | 1–20 |
 | `user_ids` | search | tất cả | lặp lại để tìm trong một nhóm; một id tương đương xác minh 1:1 |
+| `hints` | cả hai | `false` | `true` thì server gửi gợi ý độ phân giải (mục 4.2). Mặc định không gửi |
 
 Tham số sai thì server gửi `error` với `INVALID_REQUEST`, `INVALID_USER_ID` hoặc `FACE_EXISTS`, rồi đóng với mã `4400`.
 
@@ -90,7 +91,7 @@ Tham số sai thì server gửi `error` với `INVALID_REQUEST`, `INVALID_USER_I
   - Nếu FE gửi dồn, server chỉ xử lý frame mới nhất và bỏ các frame còn chờ.
 - Không có message text bắt buộc nào từ FE. Muốn huỷ thì FE (hoặc BE) đóng kết nối.
 
-#### Kích thước ảnh: server tự xử lý, gợi ý là tuỳ chọn
+#### Kích thước ảnh: server tự xử lý, gợi ý chỉ gửi khi yêu cầu
 
 **Server không bắt FE gửi một kích thước cụ thể.** Ảnh ngang, ảnh dọc, to hay nhỏ đều được nhận và chuẩn hoá ở server (mục 5.1 bước 1). FE gửi sai kích thước không làm hỏng luồng.
 
@@ -103,20 +104,20 @@ Tham số sai thì server gửi `error` với `INVALID_REQUEST`, `INVALID_USER_I
 
 Kích thước ảnh được đọc từ header JPEG **trước khi decode**, để một file nhỏ nhưng khai kích thước khổng lồ (ví dụ 20000×20000) không làm tràn RAM.
 
-**Cấu hình FE tối thiểu** (không đọc gợi ý nào): ảnh gốc của camera, thu nhỏ để cạnh dài ≤ 640, JPEG chất lượng 0.85. Khoảng 40–80 KB một frame.
+**Cấu hình FE mặc định** (không bật `hints`): ảnh gốc của camera, thu nhỏ để cạnh dài ≤ 640, JPEG chất lượng 0.85. Khoảng 40–80 KB một frame.
 
-**Gợi ý độ phân giải (tuỳ chọn).** Message `ready`, `collect` và `resolution` có trường `resolution: {long_side, quality}`:
+**Gợi ý độ phân giải: chỉ khi kết nối với `hints=true`.** Khi đó message `ready` và `collect` có thêm trường `resolution: {long_side, quality}`, và server gửi thêm message `type: "resolution"` khi huỷ lượt thu. Không bật `hints` thì message không có trường này, và message `resolution` không bao giờ được gửi.
 
 | Pha | `long_side` | `quality` | Dung lượng ước tính |
 |---|---|---|---|
 | Hướng dẫn (WAIT) | 320 | 0.6 | ~10–20 KB |
 | Thu (COLLECT) | 640 | 0.85 | ~40–80 KB |
 
-FE làm theo gợi ý thì pha hướng dẫn tốn khoảng 1/4 băng thông. FE bỏ qua thì vẫn chạy đúng, chỉ tốn khoảng 300 KB/s trong pha hướng dẫn thay vì ~75 KB/s.
+Bật `hints` và làm theo thì pha hướng dẫn tốn khoảng 1/4 băng thông: ~75 KB/s thay vì ~300 KB/s. FE bật `hints` mà không làm theo thì vẫn chạy đúng.
 
-**Ruling:** gợi ý là tuỳ chọn, server luôn tự chuẩn hoá.
-**Lý do:** FE tích hợp tối thiểu được, không có cách gửi sai.
-**Cái giá nếu sai:** FE bỏ qua gợi ý thì tốn băng thông hơn; trên mạng yếu, hướng dẫn chậm hơn.
+**Ruling:** gợi ý tắt mặc định, chỉ gửi khi `hints=true`; server luôn tự chuẩn hoá.
+**Lý do:** FE mặc định không thấy gì liên quan đến độ phân giải nên không hiểu nhầm là bắt buộc; ai cần tiết kiệm băng thông thì bật.
+**Cái giá nếu sai:** tích hợp mặc định tốn băng thông hơn; trên mạng yếu, hướng dẫn chậm hơn.
 
 **Quy tắc bắt buộc với FE: giữ đúng tỉ lệ của camera.**
 - Thu nhỏ cả hai cạnh theo cùng một hệ số. Không vẽ video vào canvas có tỉ lệ khác, ví dụ video 16:9 vào canvas 640×480.
@@ -129,11 +130,11 @@ Dữ liệu thật hiện có trong `data/images/` (93 ảnh): 85 ảnh 640×480
 
 | `type` | Khi nào | Ví dụ |
 |---|---|---|
-| `ready` | ngay sau khi kết nối hợp lệ | `{"type":"ready","mode":"search","resolution":{"long_side":320,"quality":0.6}}` |
+| `ready` | ngay sau khi kết nối hợp lệ | `{"type":"ready","mode":"search"}` |
 | `guide` | sau mỗi frame đã xử lý | `{"type":"guide","state":"wait","code":"FAR","message":"Đưa mặt lại gần hơn","box":[0.41,0.30,0.55,0.52]}` |
-| `collect` | đủ ổn định, bắt đầu thu | `{"type":"collect","resolution":{"long_side":640,"quality":0.85}}` |
+| `collect` | đủ ổn định, bắt đầu thu | `{"type":"collect"}` |
 | `guide` | trong lúc thu | `{"type":"guide","state":"collect","code":"OK","message":"Giữ yên…","progress":0.6}` |
-| `resolution` | huỷ lượt thu, quay về hướng dẫn | `{"type":"resolution","resolution":{"long_side":320,"quality":0.6}}`, đi kèm `guide` nêu lý do |
+| `resolution` | **chỉ khi `hints=true`**: huỷ lượt thu, quay về hướng dẫn | `{"type":"resolution","resolution":{"long_side":320,"quality":0.6}}`, đi kèm `guide` nêu lý do |
 | `processing` | đang chạy match / lưu template | `{"type":"processing"}` |
 | `result` | xong; server đóng WS (mã `1000`) | xem mục 6 |
 | `error` | lỗi; server đóng WS | `{"type":"error","code":"TIMEOUT","message":"Không lấy được ảnh đạt chuẩn, vui lòng thử lại","main_reason":"DARK"}` |
@@ -142,7 +143,11 @@ Ghi chú:
 - `box` là toạ độ chuẩn hoá 0–1 của mặt chính trên ảnh gốc, chỉ để FE vẽ khung nếu muốn. Mặt chính là mặt lớn nhất. Nếu FE hiển thị video kiểu gương thì phải lật trục x của `box`.
 - `progress` trong pha thu chạy từ 0 đến 1, là số frame tốt hiện có chia cho số frame cần.
 - `message` là tiếng Việt, FE hiển thị nguyên văn.
-- `resolution` trong `ready`, `collect`, `resolution` là gợi ý tuỳ chọn (mục 4.2). Ba message này cùng một dạng, nên FE chỉ cần một dòng: `if (m.resolution) …`.
+- Khi `hints=true`, `ready` và `collect` có thêm `resolution`:
+  - `{"type":"ready","mode":"search","resolution":{"long_side":320,"quality":0.6}}`
+  - `{"type":"collect","resolution":{"long_side":640,"quality":0.85}}`
+
+  Cả ba message mang gợi ý cùng một dạng, nên FE chỉ cần một dòng: `if (m.resolution) …`.
 - `detail` (tuỳ chọn, tiếng Anh, có trong `guide` và `error`) dành cho dev, không hiển thị cho người dùng. Server thêm trường này khi nguyên nhân có thể nằm ở phía FE. Ví dụ:
   - `"frame 320x240: face 60px < min_face_px 80"`: mặt nhỏ vì ảnh gửi lên nhỏ, chứ không phải người dùng đứng xa;
   - `"frame 2560x1440 exceeds max_frame_side 1920"`;
@@ -229,10 +234,10 @@ Bước 7 (AdaFace) chỉ chạy trong pha thu, để mỗi frame hướng dẫn
 ```
         frame OK liên tục ≥ settle_ms                    đủ min_frames và ≥ collect_ms
 WAIT ───────────────────────────────────► COLLECT ─────────────────────────────────► MATCH ──► result
- ▲   gửi collect (gợi ý tăng độ phân giải)  │                                         │
+ ▲   gửi collect (+ gợi ý tăng nếu hints)   │                                         │
  │                                          │ mất OK > lose_ms, hoặc MULTI,            │ kiểm tra cùng người
  └──────────────────────────────────────────┤ hoặc quá collect_max_ms mà thiếu frame   │ không đạt
-  gửi resolution (gợi ý giảm) + guide lý do  └─────────────────────────────────────────┘
+  guide lý do (+ resolution giảm nếu hints)  └─────────────────────────────────────────┘
 ```
 
 | Tham số | enroll | search |
@@ -358,11 +363,10 @@ await video.play();
 
 const ws = new WebSocket(`${BE_WS}/face/stream?mode=search`);   // endpoint của BE, auth theo cách sẵn có
 ws.binaryType = "arraybuffer";
-let longSide = 640, quality = 0.85, waiting = false;           // mặc định: chạy đúng kể cả khi bỏ qua gợi ý
+let longSide = 640, quality = 0.85, waiting = false;           // cấu hình mặc định, không cần đổi
 
 ws.onmessage = e => {
   const m = JSON.parse(e.data);
-  if (m.resolution) ({ long_side: longSide, quality } = m.resolution);   // tuỳ chọn: bỏ dòng này vẫn chạy
   if (m.message) hint.textContent = m.message;
   if (m.type === "result") showResult(m);
   if (m.type === "error") showError(m);
@@ -380,6 +384,10 @@ const timer = setInterval(() => {
 ws.onclose = () => clearInterval(timer);
 ```
 
+- **Tuỳ chọn tiết kiệm băng thông:** BE nối với service bằng `hints=true`, và FE thêm một dòng trong `onmessage`:
+  ```js
+  if (m.resolution) ({ long_side: longSide, quality } = m.resolution);
+  ```
 - Video hiển thị có thể lật gương bằng CSS. Ảnh vẽ lên canvas để gửi thì **không** lật.
 - Khung chứa video nên đặt `aspect-ratio` theo `videoWidth / videoHeight` để `box` vẽ khớp với hình, như [`capture.js`](../../../static/js/capture.js) đang làm.
 
@@ -478,10 +486,11 @@ max_roll = 25
   - máy trạng thái với chuỗi kết quả frame có dấu thời gian giả lập: settle, lỗi ngắn, lỗi dài, MULTI, hết `collect_max_ms`, timeout, idle.
 - **API:**
   - REST `/faces`, `/faces/search`: `user_ids`, `top_k`, `overwrite` / `FACE_EXISTS`, 401 khi thiếu key;
-  - WebSocket qua `TestClient.websocket_connect` với pipeline giả: thứ tự message `ready → guide… → collect → … → result`, gợi ý `resolution` khi vào và khi huỷ thu, đóng với mã đúng;
+  - WebSocket qua `TestClient.websocket_connect` với pipeline giả: thứ tự message `ready → guide… → collect → … → result`, đóng với mã đúng;
+  - mặc định không có trường `resolution` và không có message `resolution`; với `hints=true` thì có ở `ready`, `collect` và khi huỷ thu;
   - client bỏ qua mọi gợi ý, gửi 640×480 suốt lượt, vẫn ra `result`;
   - `max_bad_frames` frame quá lớn liên tiếp thì đóng `4400` với `FRAME_TOO_LARGE`.
-- **Trình duyệt:** Chrome headless với camera giả (file y4m), đi qua trang demo stream. Kiểm tra chữ hướng dẫn, việc làm theo gợi ý độ phân giải và kết quả.
+- **Trình duyệt:** Chrome headless với camera giả (file y4m), đi qua trang demo stream. Kiểm tra chữ hướng dẫn, kết quả, cả khi có và không có `hints=true`.
 
 ## 13. Việc để người triển khai quyết định
 
