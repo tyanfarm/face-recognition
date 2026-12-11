@@ -1,6 +1,6 @@
 # Thiết kế: chụp và hướng dẫn khuôn mặt chạy hoàn toàn trên server
 
-Ngày: 2026-12-10 · Trạng thái: đề xuất, chưa triển khai
+Ngày: 2026-12-10 · Cập nhật: 2026-12-11 (độ phân giải do server tự xử lý) · Trạng thái: đề xuất, chưa triển khai
 
 ## 1. Mục tiêu
 
@@ -85,25 +85,55 @@ Tham số sai thì server gửi `error` với `INVALID_REQUEST`, `INVALID_USER_I
 ### 4.2 Message gửi lên (FE → BE → service)
 
 - Mỗi message là một ảnh JPEG dạng binary, ảnh gốc, không lật gương.
-- Kích thước tối đa 300 KB. Ảnh vượt mức hoặc không decode được thì server bỏ qua và phản hồi `guide` với `INVALID_IMAGE`.
 - **Điều khiển nhịp:**
   - FE gửi frame kế tiếp chỉ sau khi đã nhận phản hồi của frame trước, và cách nhau tối thiểu 150 ms.
   - Nếu FE gửi dồn, server chỉ xử lý frame mới nhất và bỏ các frame còn chờ.
-- **Độ phân giải:** do server chỉ định qua `ready`, `collect` và `resolution`.
-  - Khi hướng dẫn: 320×240, JPEG chất lượng ≈ 0.6.
-  - Khi thu: 640×480, JPEG chất lượng ≈ 0.85.
-  - Nếu camera không có đúng tỉ lệ đó, FE giữ tỉ lệ thật và lấy cạnh dài bằng `w`.
 - Không có message text bắt buộc nào từ FE. Muốn huỷ thì FE (hoặc BE) đóng kết nối.
+
+#### Kích thước ảnh: server tự xử lý, gợi ý là tuỳ chọn
+
+**Server không bắt FE gửi một kích thước cụ thể.** Ảnh ngang, ảnh dọc, to hay nhỏ đều được nhận và chuẩn hoá ở server (mục 5.1 bước 1). FE gửi sai kích thước không làm hỏng luồng.
+
+| Ảnh nhận được | Server xử lý |
+|---|---|
+| Cạnh dài ≤ `max_frame_side` (1920) và file ≤ `max_frame_bytes` (300 KB) | Nhận. Server tự thu nhỏ (không phóng to) để xử lý |
+| Vượt một trong hai giới hạn | Bỏ frame, không decode. Phản hồi `guide` với `FRAME_TOO_LARGE` |
+| `max_bad_frames` (5) frame liên tiếp bị bỏ vì quá lớn hoặc không decode được | Gửi `error FRAME_TOO_LARGE` hoặc `INVALID_IMAGE`, đóng với mã `4400` |
+| Không decode được | Bỏ frame, phản hồi `guide` với `INVALID_IMAGE` |
+
+Kích thước ảnh được đọc từ header JPEG **trước khi decode**, để một file nhỏ nhưng khai kích thước khổng lồ (ví dụ 20000×20000) không làm tràn RAM.
+
+**Cấu hình FE tối thiểu** (không đọc gợi ý nào): ảnh gốc của camera, thu nhỏ để cạnh dài ≤ 640, JPEG chất lượng 0.85. Khoảng 40–80 KB một frame.
+
+**Gợi ý độ phân giải (tuỳ chọn).** Message `ready`, `collect` và `resolution` có trường `resolution: {long_side, quality}`:
+
+| Pha | `long_side` | `quality` | Dung lượng ước tính |
+|---|---|---|---|
+| Hướng dẫn (WAIT) | 320 | 0.6 | ~10–20 KB |
+| Thu (COLLECT) | 640 | 0.85 | ~40–80 KB |
+
+FE làm theo gợi ý thì pha hướng dẫn tốn khoảng 1/4 băng thông. FE bỏ qua thì vẫn chạy đúng, chỉ tốn khoảng 300 KB/s trong pha hướng dẫn thay vì ~75 KB/s.
+
+**Ruling:** gợi ý là tuỳ chọn, server luôn tự chuẩn hoá.
+**Lý do:** FE tích hợp tối thiểu được, không có cách gửi sai.
+**Cái giá nếu sai:** FE bỏ qua gợi ý thì tốn băng thông hơn; trên mạng yếu, hướng dẫn chậm hơn.
+
+**Quy tắc bắt buộc với FE: giữ đúng tỉ lệ của camera.**
+- Thu nhỏ cả hai cạnh theo cùng một hệ số. Không vẽ video vào canvas có tỉ lệ khác, ví dụ video 16:9 vào canvas 640×480.
+- Ảnh bị kéo méo làm sai góc mặt và lệch embedding. Với enroll, nó làm hỏng luôn mẫu được lưu.
+- Server không phát hiện chắc chắn được ảnh méo. Server chỉ ghi `detail` cảnh báo khi tỉ lệ khung khác các tỉ lệ camera phổ biến (4:3, 16:9, 1:1 và bản dọc của chúng, sai số ±3%).
+
+Dữ liệu thật hiện có trong `data/images/` (93 ảnh): 85 ảnh 640×480 (webcam laptop), 8 ảnh 480×640 (điện thoại cầm dọc), file 50–118 KB ở chất lượng 0.9.
 
 ### 4.3 Message gửi xuống (service → BE → FE), dạng JSON text
 
 | `type` | Khi nào | Ví dụ |
 |---|---|---|
-| `ready` | ngay sau khi kết nối hợp lệ | `{"type":"ready","mode":"search","resolution":{"w":320,"h":240,"quality":0.6}}` |
+| `ready` | ngay sau khi kết nối hợp lệ | `{"type":"ready","mode":"search","resolution":{"long_side":320,"quality":0.6}}` |
 | `guide` | sau mỗi frame đã xử lý | `{"type":"guide","state":"wait","code":"FAR","message":"Đưa mặt lại gần hơn","box":[0.41,0.30,0.55,0.52]}` |
-| `collect` | đủ ổn định, bắt đầu thu | `{"type":"collect","resolution":{"w":640,"h":480,"quality":0.85}}` |
+| `collect` | đủ ổn định, bắt đầu thu | `{"type":"collect","resolution":{"long_side":640,"quality":0.85}}` |
 | `guide` | trong lúc thu | `{"type":"guide","state":"collect","code":"OK","message":"Giữ yên…","progress":0.6}` |
-| `resolution` | huỷ lượt thu, quay về hướng dẫn | `{"type":"resolution","w":320,"h":240,"quality":0.6}`, đi kèm `guide` nêu lý do |
+| `resolution` | huỷ lượt thu, quay về hướng dẫn | `{"type":"resolution","resolution":{"long_side":320,"quality":0.6}}`, đi kèm `guide` nêu lý do |
 | `processing` | đang chạy match / lưu template | `{"type":"processing"}` |
 | `result` | xong; server đóng WS (mã `1000`) | xem mục 6 |
 | `error` | lỗi; server đóng WS | `{"type":"error","code":"TIMEOUT","message":"Không lấy được ảnh đạt chuẩn, vui lòng thử lại","main_reason":"DARK"}` |
@@ -112,6 +142,11 @@ Ghi chú:
 - `box` là toạ độ chuẩn hoá 0–1 của mặt chính trên ảnh gốc, chỉ để FE vẽ khung nếu muốn. Mặt chính là mặt lớn nhất. Nếu FE hiển thị video kiểu gương thì phải lật trục x của `box`.
 - `progress` trong pha thu chạy từ 0 đến 1, là số frame tốt hiện có chia cho số frame cần.
 - `message` là tiếng Việt, FE hiển thị nguyên văn.
+- `resolution` trong `ready`, `collect`, `resolution` là gợi ý tuỳ chọn (mục 4.2). Ba message này cùng một dạng, nên FE chỉ cần một dòng: `if (m.resolution) …`.
+- `detail` (tuỳ chọn, tiếng Anh, có trong `guide` và `error`) dành cho dev, không hiển thị cho người dùng. Server thêm trường này khi nguyên nhân có thể nằm ở phía FE. Ví dụ:
+  - `"frame 320x240: face 60px < min_face_px 80"`: mặt nhỏ vì ảnh gửi lên nhỏ, chứ không phải người dùng đứng xa;
+  - `"frame 2560x1440 exceeds max_frame_side 1920"`;
+  - `"unusual aspect ratio 1.07, image may be stretched"`.
 
 **Mã `code` trong `guide`:**
 
@@ -129,6 +164,7 @@ Ghi chú:
 | `BLUR` | Giữ yên |
 | `LOW_QUALITY` | Ảnh chưa đủ rõ, giữ yên và nhìn thẳng |
 | `INVALID_IMAGE` | Ảnh không hợp lệ |
+| `FRAME_TOO_LARGE` | Ảnh không hợp lệ (dev xem `detail`) |
 | `OK` | Giữ yên… |
 
 ### 4.4 Thời gian và giới hạn
@@ -143,12 +179,17 @@ Ghi chú:
 
 ### 5.1 Với mỗi frame
 
-1. **Decode** JPEG. Không decode được thì trả `INVALID_IMAGE`.
+1. **Đọc header, decode và chuẩn hoá:**
+   - Đọc kích thước từ header JPEG. Vượt `max_frame_side` hoặc `max_frame_bytes` thì trả `FRAME_TOO_LARGE` mà không decode.
+   - Decode. Không được thì trả `INVALID_IMAGE`.
+   - Thu nhỏ để cạnh dài ≤ `collect_long_side` (640). Ảnh nhỏ hơn giữ nguyên, không phóng to. Mọi bước sau làm trên ảnh đã chuẩn hoá này, nên client gửi to hay nhỏ đều được chấm theo cùng một thang.
+   - Trong pha hướng dẫn, SCRFD có thể chạy trên bản thu nhỏ tiếp xuống `guide_long_side` (320) cho nhanh. Box và điểm mốc được quy về toạ độ của ảnh đã chuẩn hoá.
+   - Frame đến trễ (ví dụ vẫn ở mức 320 ngay sau khi server gửi `collect`) không bị từ chối. Nó được chấm như mọi frame khác.
 2. **SCRFD** cho ra các box, 5 điểm mốc và `det_score`. Bỏ các mặt có `det_score < det_score_min` (0.6).
 3. **Bỏ mặt nền:** mặt có chiều rộng nhỏ hơn `background_ratio` (0.6) lần mặt lớn nhất thì bỏ qua.
    - Không còn mặt nào thì trả `NO_FACE`.
    - Còn từ hai mặt trở lên thì trả `MULTI`.
-4. **Vị trí và kích thước** (tính trên ảnh gốc):
+4. **Vị trí và kích thước** (tính trên ảnh đã chuẩn hoá ở bước 1; ngưỡng pixel là pixel thật, không quy đổi):
    - Box chạm mép khung: `EDGE`.
    - Chiều rộng mặt dưới ngưỡng (enroll 80 px, search 40 px): `FAR`.
    - Riêng enroll:
@@ -173,7 +214,9 @@ Ghi chú:
    - Ngược lại thì frame là **OK**.
 8. **Kiểm tra liên tục vị trí:** trong pha thu, nếu box mặt chính có IoU < 0.3 so với box của frame OK trước đó, coi frame là không OK (khả năng đổi người hoặc mất dấu).
 
-Trong pha hướng dẫn (ảnh 320×240), các ngưỡng tính bằng pixel ở bước 4 được quy đổi theo tỉ lệ ảnh. Bước 7 (AdaFace) chỉ chạy trong pha thu, để mỗi frame hướng dẫn chỉ tốn một lần SCRFD.
+Ngưỡng `min_face_px` ở bước 4 tính trên pixel thật của ảnh đã chuẩn hoá. Vì vậy ảnh gửi lên quá nhỏ tự bị chặn bằng `FAR`, kèm `detail` nêu kích thước frame, không cần một luật riêng cho ảnh nhỏ. Hệ quả: FE gửi 320×240 suốt cả lượt thì enroll (cần mặt ≥ 80 px) gần như không qua được, và dev thấy lý do trong `detail`.
+
+Bước 7 (AdaFace) chỉ chạy trong pha thu, để mỗi frame hướng dẫn chỉ tốn một lần SCRFD.
 
 **Ruling:** mã `LOW_QUALITY` do vậy chỉ xuất hiện trong pha thu.
 **Lý do:** hướng dẫn phải nhẹ và nhanh.
@@ -184,10 +227,10 @@ Trong pha hướng dẫn (ảnh 320×240), các ngưỡng tính bằng pixel ở
 ```
         frame OK liên tục ≥ settle_ms                    đủ min_frames và ≥ collect_ms
 WAIT ───────────────────────────────────► COLLECT ─────────────────────────────────► MATCH ──► result
- ▲   gửi collect (tăng độ phân giải)        │                                         │
+ ▲   gửi collect (gợi ý tăng độ phân giải)  │                                         │
  │                                          │ mất OK > lose_ms, hoặc MULTI,            │ kiểm tra cùng người
  └──────────────────────────────────────────┤ hoặc quá collect_max_ms mà thiếu frame   │ không đạt
-        gửi resolution (giảm) + guide lý do  └─────────────────────────────────────────┘
+  gửi resolution (gợi ý giảm) + guide lý do  └─────────────────────────────────────────┘
 ```
 
 | Tham số | enroll | search |
@@ -215,7 +258,7 @@ WAIT ─────────────────────────
   - `matched` là user có điểm cao nhất, nếu điểm đó ≥ `threshold`.
   - Ghi log một attempt chưa gắn nhãn với **điểm số của mọi user**, để thống kê không bị lệch khi có lọc `user_ids`.
 - **enroll:** tạo user nếu chưa có, rồi lưu template (thay template cũ nếu `overwrite`). Lưu các frame đã dùng vào `enroll_frames`.
-- Ảnh lưu lại: frame tốt nhất của mỗi attempt, và các frame dùng để enroll, đều ở độ phân giải thu.
+- Ảnh lưu lại: frame tốt nhất của mỗi attempt, và các frame dùng để enroll, đều là ảnh đã chuẩn hoá ở bước 1 (cạnh dài ≤ 640).
 
 Các giá trị trên đặt trong `config.toml`, tách theo hai nhóm `[stream.enroll]` và `[stream.search]`.
 
@@ -294,6 +337,7 @@ curl -X DELETE https://<face>/faces/hieuthuhai -H 'x-api-key: …'
 | 404 | `USER_NOT_FOUND` | xoá user không tồn tại |
 | 409 / 4409 | `FACE_EXISTS` | enroll với `overwrite=false` khi user đã có mặt |
 | 422 / 4400 | `INVALID_USER_ID`, `INVALID_NAME`, `INVALID_REQUEST`, `TOO_MANY_IMAGES` | tham số sai |
+| 422 / 4400 | `FRAME_TOO_LARGE`, `INVALID_IMAGE` | REST: ảnh upload vượt giới hạn hoặc hỏng. WS: `max_bad_frames` frame liên tiếp như vậy |
 | 422 | `NOT_ENOUGH_GOOD_FRAMES` | REST: ảnh upload không đủ chuẩn |
 | 4408 | `TIMEOUT`, `IDLE` | WebSocket: quá thời gian |
 | 4429 | `TOO_MANY_CONNECTIONS` | vượt giới hạn kết nối đồng thời |
@@ -302,17 +346,21 @@ Mọi lỗi đều có body hoặc message dạng `{code, message}`, trong đó 
 
 ## 9. Mẫu tích hợp
 
-### 9.1 FE (~40 dòng, không cần thư viện)
+### 9.1 FE (~30 dòng, không cần thư viện)
 
 ```js
+video.srcObject = await navigator.mediaDevices.getUserMedia({
+  video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }, audio: false,
+});
+await video.play();
+
 const ws = new WebSocket(`${BE_WS}/face/stream?mode=search`);   // endpoint của BE, auth theo cách sẵn có
 ws.binaryType = "arraybuffer";
-let res = { w: 320, h: 240, quality: 0.6 }, waiting = false;
+let longSide = 640, quality = 0.85, waiting = false;           // mặc định: chạy đúng kể cả khi bỏ qua gợi ý
 
 ws.onmessage = e => {
   const m = JSON.parse(e.data);
-  if (m.resolution) res = m.resolution;            // ready, collect
-  if (m.type === "resolution") res = m;            // huỷ thu → giảm lại
+  if (m.resolution) ({ long_side: longSide, quality } = m.resolution);   // tuỳ chọn: bỏ dòng này vẫn chạy
   if (m.message) hint.textContent = m.message;
   if (m.type === "result") showResult(m);
   if (m.type === "error") showError(m);
@@ -320,15 +368,18 @@ ws.onmessage = e => {
 };
 
 const timer = setInterval(() => {
-  if (waiting || ws.readyState !== WebSocket.OPEN) return;
-  canvas.width = res.w; canvas.height = res.h;
-  canvas.getContext("2d").drawImage(video, 0, 0, res.w, res.h);
-  canvas.toBlob(b => { waiting = true; ws.send(b); }, "image/jpeg", res.quality);
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (waiting || !vw || ws.readyState !== WebSocket.OPEN) return;
+  const s = Math.min(1, longSide / Math.max(vw, vh));          // chỉ thu nhỏ, giữ đúng tỉ lệ camera
+  canvas.width = Math.round(vw * s); canvas.height = Math.round(vh * s);
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  canvas.toBlob(b => { waiting = true; ws.send(b); }, "image/jpeg", quality);
 }, 150);
 ws.onclose = () => clearInterval(timer);
 ```
 
-Video hiển thị có thể lật gương bằng CSS. Ảnh vẽ lên canvas để gửi thì **không** lật.
+- Video hiển thị có thể lật gương bằng CSS. Ảnh vẽ lên canvas để gửi thì **không** lật.
+- Khung chứa video nên đặt `aspect-ratio` theo `videoWidth / videoHeight` để `box` vẽ khớp với hình, như [`capture.js`](../../../static/js/capture.js) đang làm.
 
 ### 9.2 BE proxy (Node, ~25 dòng)
 
@@ -364,6 +415,12 @@ min_norm = 15.0
 top_k_frames = 3
 consistency_min = 0.5
 max_frame_bytes = 300000
+max_frame_side = 1920     # cạnh dài tối đa, đọc từ header trước khi decode
+max_bad_frames = 5        # số frame quá lớn / hỏng liên tiếp trước khi đóng kết nối
+collect_long_side = 640   # server chuẩn hoá mọi frame về cạnh dài ≤ giá trị này; cũng là gợi ý cho pha thu
+collect_quality = 0.85    # gợi ý cho pha thu
+guide_long_side = 320     # gợi ý cho pha hướng dẫn; SCRFD hướng dẫn có thể chạy ở mức này
+guide_quality = 0.6
 stream_timeout_s = 60
 stream_idle_s = 10
 max_connections_per_key = 20
@@ -412,12 +469,17 @@ max_roll = 25
 - **Unit:**
   - ước góc mặt từ 5 điểm, trên bộ điểm mốc tổng hợp có yaw/pitch/roll đã biết;
   - sáng/nét trên crop;
+  - chuẩn hoá ảnh: ảnh ngang 640×480, ảnh dọc 480×640, ảnh 1280×720 bị thu về 640×360, ảnh 320×240 giữ nguyên;
+  - giới hạn ảnh: file > 300 KB, cạnh dài > 1920, và một JPEG nhỏ khai header 20000×20000 đều bị từ chối mà không decode;
+  - `detail` khi mặt nhỏ do frame nhỏ, và khi tỉ lệ khung bất thường;
   - kiểm tra cùng người với embedding giả lập (hai nhóm vector);
   - máy trạng thái với chuỗi kết quả frame có dấu thời gian giả lập: settle, lỗi ngắn, lỗi dài, MULTI, hết `collect_max_ms`, timeout, idle.
 - **API:**
   - REST `/faces`, `/faces/search`: `user_ids`, `top_k`, `overwrite` / `FACE_EXISTS`, 401 khi thiếu key;
-  - WebSocket qua `TestClient.websocket_connect` với pipeline giả: thứ tự message `ready → guide… → collect → … → result`, đổi `resolution`, huỷ thu, đóng với mã đúng.
-- **Trình duyệt:** Chrome headless với camera giả (file y4m), đi qua trang demo stream. Kiểm tra chữ hướng dẫn, việc đổi độ phân giải và kết quả.
+  - WebSocket qua `TestClient.websocket_connect` với pipeline giả: thứ tự message `ready → guide… → collect → … → result`, gợi ý `resolution` khi vào và khi huỷ thu, đóng với mã đúng;
+  - client bỏ qua mọi gợi ý, gửi 640×480 suốt lượt, vẫn ra `result`;
+  - `max_bad_frames` frame quá lớn liên tiếp thì đóng `4400` với `FRAME_TOO_LARGE`.
+- **Trình duyệt:** Chrome headless với camera giả (file y4m), đi qua trang demo stream. Kiểm tra chữ hướng dẫn, việc làm theo gợi ý độ phân giải và kết quả.
 
 ## 13. Việc để người triển khai quyết định
 
