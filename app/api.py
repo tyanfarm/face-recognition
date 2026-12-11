@@ -17,6 +17,7 @@ from .metrics import AttemptForStats, compute_stats
 from .params import missing, present, read_bool, read_name, read_top_k
 from .pipeline.batch import UploadEval, evaluate_upload
 from .pipeline.types import FRAME_MESSAGES, MESSAGES, FrameCode, RejectCode
+from .stream.ws import register_stream
 
 
 def err(status: int, code: RejectCode, **extra) -> JSONResponse:
@@ -199,6 +200,8 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         if not p.is_relative_to(images_root) or not p.is_file():
             return JSONResponse({"code": "NOT_FOUND", "message": "Không tìm thấy ảnh"}, status_code=404)
         return FileResponse(p)
+
+    register_stream(app, settings, pipeline, faces)
 
     static_dir = settings.root / "static"
     if static_dir.is_dir():

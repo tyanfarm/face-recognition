@@ -99,7 +99,8 @@ class StreamSession:
             return [self._guide(ev.code, ev, ev.detail)]
         self.phase = "collect"
         self._collect_start = now
-        self._kept = [ev]
+        # the frame that triggers COLLECT was assessed with guide thresholds; keep it only if it was embedded
+        self._kept = [ev] if ev.embedding is not None else []
         self._lost_since = None
         self._collect_codes = []
         collect: dict = {"type": "collect"}

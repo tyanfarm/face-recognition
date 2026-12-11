@@ -87,3 +87,13 @@ def test_main_reason_most_frequent():
     run(s, [(0, BAD(FrameCode.DARK)), (100, BAD(FrameCode.POSE)), (200, BAD(FrameCode.DARK))])
     assert s.main_reason() == FrameCode.DARK
     assert StreamSession("search", P, Settings(), hints=False, now_ms=0).main_reason() == FrameCode.NO_FACE
+
+
+def test_transition_frame_without_embedding_is_not_kept():
+    # the WS embeds only in collect, so the frame that triggers COLLECT has no embedding
+    s = StreamSession("search", P, Settings(), hints=False, now_ms=0)
+    plain = lambda: FrameEval(FrameCode.OK, [0.4, 0.3, 0.6, 0.6])
+    msgs = run(s, [(0, plain()), (300, plain())])
+    assert s.phase == "collect" and msgs[-2]["progress"] == 0.0
+    run(s, [(600, OKF()), (900, OKF()), (1300, OKF())])
+    assert s.done is not None and all(f.embedding is not None for f in s.done)
