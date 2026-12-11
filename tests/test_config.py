@@ -55,3 +55,17 @@ def test_api_keys_env_overrides(tmp_path, monkeypatch):
 def test_repo_config_loads():
     s = load_settings()               # the committed config.toml must parse
     assert s.profile("enroll").target is not None
+
+
+def test_admin_credentials_from_env_only(tmp_path, monkeypatch):
+    p = tmp_path / "c.toml"; p.write_text("")
+    monkeypatch.delenv("FACE_ADMIN_USER", raising=False); monkeypatch.delenv("FACE_ADMIN_PASSWORD", raising=False)
+    s = load_settings(p)
+    assert (s.admin_user, s.admin_password) == ("", "")
+    monkeypatch.setenv("FACE_ADMIN_USER", "admin"); monkeypatch.setenv("FACE_ADMIN_PASSWORD", "pw")
+    s = load_settings(p)
+    assert (s.admin_user, s.admin_password) == ("admin", "pw")
+    for key in ("admin_user", "admin_password", "demo_mode"):
+        p.write_text(f'{key} = "x"\n')
+        with pytest.raises(ValueError):
+            load_settings(p)

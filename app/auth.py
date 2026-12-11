@@ -1,9 +1,8 @@
-"""x-api-key auth; demo_mode cho phép request cùng origin không có key (spec §11)."""
+"""Auth bằng API key gửi qua `Authorization: Bearer <key>` (WS: header, hoặc subprotocol `bearer, <key>`)."""
 from __future__ import annotations
 
 import hashlib
 import hmac
-from urllib.parse import urlsplit
 
 from fastapi import Request
 
@@ -15,28 +14,48 @@ class Unauthorized(Exception):
     pass
 
 
-def _same_origin(origin: str | None, host: str | None) -> bool:
-    if origin is None:
-        return True
-    if not host:
-        return False
-    try:
-        netloc = urlsplit(origin).netloc
-    except ValueError:
-        return False
-    return netloc.lower() == host.strip().lower()
+def _eq(a: str, b: str) -> bool:
+    return hmac.compare_digest(a.encode(), b.encode())
 
 
-def principal(s: Settings, key: str | None, origin: str | None, host: str | None) -> str | None:
-    """Danh tính để đếm kết nối: "key:<sha8>" cho key hợp lệ, "demo" cho demo cùng origin, None nếu bị từ chối."""
-    if key:
-        for k in s.api_keys:
-            if hmac.compare_digest(key.encode(), k.encode()):
-                return "key:" + hashlib.sha256(key.encode()).hexdigest()[:8]
+def bearer_key(authorization: str | None) -> str | None:
+    """`Bearer <key>` (scheme không phân biệt hoa thường) → key; sai dạng → None."""
+    if not authorization:
         return None
-    if s.demo_mode and _same_origin(origin, host):
-        return "demo"
+    parts = authorization.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    return parts[1]
+
+
+def ws_key(headers) -> tuple[str | None, bool]:
+    """Key của WS handshake: header Authorization trước; không có thì subprotocol `bearer, <key>`.
+
+    Trả (key, dùng_subprotocol). Trình duyệt không đặt được header cho WebSocket nên demo dùng subprotocol.
+    """
+    key = bearer_key(headers.get("authorization"))
+    if key:
+        return key, False
+    protos = [p.strip() for p in (headers.get("sec-websocket-protocol") or "").split(",") if p.strip()]
+    if len(protos) >= 2 and protos[0].lower() == "bearer":
+        return protos[1], True
+    return None, False
+
+
+def principal(s: Settings, key: str | None) -> str | None:
+    """Danh tính để đếm kết nối: "key:<sha8>" cho key hợp lệ, None nếu bị từ chối."""
+    if not key:
+        return None
+    for k in s.api_keys:
+        if _eq(key, k):
+            return "key:" + hashlib.sha256(key.encode()).hexdigest()[:8]
     return None
+
+
+def login_ok(s: Settings, username: str, password: str) -> bool:
+    """So khớp thời gian hằng cả hai trường (không dừng sớm ở username)."""
+    u, p = _eq(username, s.admin_user), _eq(password, s.admin_password)
+    return u and p
 
 
 def unauthorized_body() -> dict:
@@ -44,8 +63,7 @@ def unauthorized_body() -> dict:
 
 
 def require_key(request: Request) -> str:
-    h = request.headers
-    p = principal(request.app.state.settings, h.get("x-api-key"), h.get("origin"), h.get("host"))
+    p = principal(request.app.state.settings, bearer_key(request.headers.get("authorization")))
     if p is None:
         raise Unauthorized()
     return p

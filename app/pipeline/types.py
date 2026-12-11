@@ -19,6 +19,8 @@ class RejectCode(str, Enum):
     IDLE = "IDLE"
     TOO_MANY_CONNECTIONS = "TOO_MANY_CONNECTIONS"
     FRAME_TOO_LARGE = "FRAME_TOO_LARGE"
+    INVALID_LOGIN = "INVALID_LOGIN"
+    LOGIN_DISABLED = "LOGIN_DISABLED"
 
 
 MESSAGES: dict[RejectCode, str] = {
@@ -30,12 +32,14 @@ MESSAGES: dict[RejectCode, str] = {
     RejectCode.INVALID_LABEL: "Nhãn không hợp lệ",
     RejectCode.TOO_MANY_IMAGES: "Quá nhiều ảnh",
     RejectCode.FACE_EXISTS: "Người dùng này đã có khuôn mặt",
-    RejectCode.UNAUTHORIZED: "Thiếu hoặc sai API key",
+    RejectCode.UNAUTHORIZED: "Thiếu hoặc sai API key (Authorization: Bearer)",
     RejectCode.INVALID_REQUEST: "Yêu cầu không hợp lệ",
     RejectCode.TIMEOUT: "Không lấy được ảnh đạt chuẩn, vui lòng thử lại",
     RejectCode.IDLE: "Không nhận được ảnh từ camera",
     RejectCode.TOO_MANY_CONNECTIONS: "Quá nhiều kết nối đồng thời",
     RejectCode.FRAME_TOO_LARGE: "Ảnh quá lớn",
+    RejectCode.INVALID_LOGIN: "Sai tên đăng nhập hoặc mật khẩu",
+    RejectCode.LOGIN_DISABLED: "Chưa cấu hình tài khoản admin hoặc API key trên server",
 }
 
 

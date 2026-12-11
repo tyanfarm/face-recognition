@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
 
-from ..auth import principal, unauthorized_body
+from ..auth import principal, unauthorized_body, ws_key
 from ..config import Settings
 from ..faces import FaceExists, FaceService
 from ..params import missing, present, read_bool, read_mode, read_name, read_top_k
@@ -62,7 +62,8 @@ def register_stream(app: FastAPI, s: Settings, pipeline, faces: FaceService) -> 
     @app.websocket("/faces/stream")
     async def stream(ws: WebSocket):
         h = ws.headers
-        who = principal(s, h.get("x-api-key"), h.get("origin"), h.get("host"))
+        key, via_protocol = ws_key(h)
+        who = principal(s, key)
         if who is None:
             return await ws.send_denial_response(JSONResponse(unauthorized_body(), status_code=401))
         slots = app.state.ws_slots
@@ -89,7 +90,7 @@ def register_stream(app: FastAPI, s: Settings, pipeline, faces: FaceService) -> 
 
         slots[who] += 1          # no await between the limit check and here
         try:
-            await ws.accept()
+            await ws.accept(subprotocol="bearer" if via_protocol else None)
             await _run(ws, mode, q)
         except (WebSocketDisconnect, RuntimeError):
             pass                 # client went away: end quietly

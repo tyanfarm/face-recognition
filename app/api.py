@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from .auth import Unauthorized, require_key, unauthorized_body
+from .auth import Unauthorized, login_ok, require_key, unauthorized_body
 from .config import Settings
 from .db import Repo
 from .faces import FaceExists, FaceService
@@ -93,6 +93,14 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {**pipeline.info(), "threshold": settings.threshold}
+
+    @app.post("/auth/login")
+    def login(username: str = Body(""), password: str = Body("")):
+        if not (settings.admin_user and settings.admin_password and settings.api_keys):
+            return err(503, RejectCode.LOGIN_DISABLED)
+        if not login_ok(settings, username, password):
+            return err(401, RejectCode.INVALID_LOGIN)
+        return {"api_key": settings.api_keys[0]}
 
     async def read_form(request: Request, required_user: bool):
         form = await request.form()

@@ -37,17 +37,17 @@ def app(tmp_path, fake):
 
 @pytest.fixture
 def client(app):
-    return TestClient(app, headers={"x-api-key": "k"})
+    return TestClient(app, headers={"Authorization": "Bearer k"})
 
 
 @pytest.fixture
 def client_limit_1(tmp_path, fake):
-    return TestClient(build(tmp_path, fake, max_connections_per_key=1), headers={"x-api-key": "k"})
+    return TestClient(build(tmp_path, fake, max_connections_per_key=1), headers={"Authorization": "Bearer k"})
 
 
 @pytest.fixture
 def client_fast_timeouts(tmp_path, fake):
-    return TestClient(build(tmp_path, fake, stream_idle_s=0.2, stream_timeout_s=0.5), headers={"x-api-key": "k"})
+    return TestClient(build(tmp_path, fake, stream_idle_s=0.2, stream_timeout_s=0.5), headers={"Authorization": "Bearer k"})
 
 
 def jpegs(n):
@@ -60,7 +60,7 @@ def enrolled(client, fake, uid, vec):
 
 
 def connect(c, q="mode=search", key="k"):
-    return c.websocket_connect(f"/faces/stream?{q}", headers={"x-api-key": key} if key else {})
+    return c.websocket_connect(f"/faces/stream?{q}", headers={"Authorization": f"Bearer {key}"} if key else {"Authorization": ""})
 
 
 def drive(ws, frame=noise_jpeg, limit=50) -> list[dict]:
@@ -181,3 +181,30 @@ def test_idle_and_timeout(client_fast_timeouts, fake):   # stream_idle_s=0.2, st
         assert m["code"] == "TIMEOUT" and m["main_reason"] == "NO_FACE"
     att = client_fast_timeouts.get("/api/attempts").json()
     assert len(att) == 1 and att[0]["status"] == "rejected" and att[0]["reject_reason"] == "NO_FACE"
+
+
+def test_ws_subprotocol_auth(app):
+    c = TestClient(app)                                  # no default Authorization header
+    with c.websocket_connect("/faces/stream?mode=search", subprotocols=["bearer", "k"]) as ws:
+        assert ws.accepted_subprotocol == "bearer"
+        assert ws.receive_json()["type"] == "ready"
+    for protos in (["bearer", "bad"], ["bearer"], ["other", "k"]):
+        with pytest.raises(WebSocketDenialResponse) as e:
+            with c.websocket_connect("/faces/stream?mode=search", subprotocols=protos): pass
+        assert e.value.status_code == 401
+
+
+def test_ws_x_api_key_rejected(app):
+    c = TestClient(app)
+    with pytest.raises(WebSocketDenialResponse) as e:
+        with c.websocket_connect("/faces/stream?mode=search", headers={"x-api-key": "k"}): pass
+    assert e.value.status_code == 401
+
+
+def test_ws_header_and_subprotocol_share_key_slots(tmp_path, fake):
+    c = TestClient(build(tmp_path, fake, max_connections_per_key=1))
+    with c.websocket_connect("/faces/stream?mode=search", headers={"Authorization": "Bearer k"}) as ws:
+        ws.receive_json()
+        with pytest.raises(WebSocketDenialResponse) as e:
+            with c.websocket_connect("/faces/stream?mode=search", subprotocols=["bearer", "k"]): pass
+        assert e.value.status_code == 429

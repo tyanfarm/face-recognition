@@ -32,7 +32,7 @@ def settings(tmp_path):
 @pytest.fixture
 def client(settings, fake, tmp_path):
     return TestClient(create_app(settings, pipeline=fake, repo=Repo(tmp_path / "t.db")),
-                      headers={"x-api-key": "k"})
+                      headers={"Authorization": "Bearer k"})
 
 
 def make_client(tmp_path, **kw):
@@ -85,17 +85,36 @@ def test_health(client):
 
 
 def test_auth_required_except_health(client):
-    assert client.get("/api/health", headers={}).status_code == 200
+    assert client.get("/api/health", headers={"Authorization": ""}).status_code == 200
     for m, u in [("get", "/faces"), ("get", "/api/stats"), ("get", "/api/attempts")]:
-        r = getattr(client, m)(u, headers={"x-api-key": "wrong"})
+        r = getattr(client, m)(u, headers={"Authorization": "Bearer wrong"})
         assert r.status_code == 401 and r.json()["code"] == "UNAUTHORIZED"
 
 
-def test_demo_mode_same_origin_only(tmp_path):
-    c = make_client(tmp_path, api_keys=[], demo_mode=True)
-    assert c.get("/faces").status_code == 200
-    assert c.get("/faces", headers={"origin": "http://evil.example"}).status_code == 401
-    assert make_client(tmp_path, api_keys=[], demo_mode=False).get("/faces").status_code == 401
+def test_x_api_key_rejected(tmp_path):
+    c = make_client(tmp_path, api_keys=["k"])
+    assert c.get("/faces", headers={"x-api-key": "k"}).status_code == 401
+    assert c.get("/faces", headers={"Authorization": "Bearer k"}).status_code == 200
+
+
+def test_login_ok(tmp_path):
+    c = make_client(tmp_path, api_keys=["k", "k2"], admin_user="admin", admin_password="pw")
+    r = c.post("/auth/login", json={"username": "admin", "password": "pw"})
+    assert r.status_code == 200 and r.json() == {"api_key": "k"}
+
+
+def test_login_wrong(tmp_path):
+    c = make_client(tmp_path, api_keys=["k"], admin_user="admin", admin_password="pw")
+    for u, pw in [("admin", "nope"), ("root", "pw"), ("", "")]:
+        r = c.post("/auth/login", json={"username": u, "password": pw})
+        assert r.status_code == 401 and r.json()["code"] == "INVALID_LOGIN"
+
+
+def test_login_disabled(tmp_path):
+    for kw in [dict(api_keys=["k"]), dict(api_keys=["k"], admin_user="admin"),
+               dict(api_keys=[], admin_user="admin", admin_password="pw")]:
+        r = make_client(tmp_path, **kw).post("/auth/login", json={"username": "admin", "password": "pw"})
+        assert r.status_code == 503 and r.json()["code"] == "LOGIN_DISABLED"
 
 
 # ---------- /faces ----------

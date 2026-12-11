@@ -10,6 +10,7 @@ import tomli
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _PATH_FIELDS = ("data_dir", "model_path", "det_model_path")
+_ENV_ONLY = {"admin_user": "FACE_ADMIN_USER", "admin_password": "FACE_ADMIN_PASSWORD"}  # bí mật: không đọc từ TOML
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,8 @@ class Settings:
     model_version: str = "adaface_ir101_wf12m@onnx-v1"
     # auth
     api_keys: list[str] = field(default_factory=list)
-    demo_mode: bool = False
+    admin_user: str = ""          # chỉ từ env FACE_ADMIN_USER
+    admin_password: str = ""      # chỉ từ env FACE_ADMIN_PASSWORD
     # matching
     consistency_min: float = 0.5
     iou_min: float = 0.3
@@ -136,13 +138,15 @@ def load_settings(path: Path | None = None) -> Settings:
         profiles["stream_enroll"] = _merge_profile(ENROLL_PROFILE, "enroll", stream["enroll"])
     if "search" in stream:
         profiles["stream_search"] = _merge_profile(SEARCH_PROFILE, "search", stream["search"])
-    known = {f.name for f in fields(Settings)} - {"root", "stream_enroll", "stream_search"}
+    known = {f.name for f in fields(Settings)} - {"root", "stream_enroll", "stream_search", *_ENV_ONLY}
     unknown = set(data) - known
     if unknown:
         raise ValueError(f"Key cấu hình không hợp lệ: {sorted(unknown)}")
     env_keys = os.environ.get("FACE_API_KEYS")
     if env_keys is not None and env_keys.strip():
         data["api_keys"] = [k.strip() for k in env_keys.split(",") if k.strip()]
+    for name, var in _ENV_ONLY.items():
+        data[name] = os.environ.get(var, "").strip()
     s = Settings(**data, **profiles, root=root)
     resolved = {}
     for name in _PATH_FIELDS:
