@@ -8,7 +8,7 @@ top_k_frames = 3
 min_good_frames = 2      # REST: số ảnh tốt tối thiểu
 consistency_min = 0.5
 iou_min = 0.3
-pitch_offset = 0.0
+pitch_offset = 4.5       # calibrated: midpoint of enroll pitch range −9.98…19.42 (scripts/calibrate_stream.py, 2026-12-11)
 background_ratio = 0.6   # mặt hẹp hơn 0.6 × mặt chính = người phía sau, bỏ qua
 max_images = 8
 max_frame_bytes = 300000
@@ -32,9 +32,9 @@ model_version = "adaface_ir101_wf12m@onnx-v1"
 
 [stream.enroll]
 target = { cx = 0.5, cy = 0.45, w = 0.45, aspect = 1.3 }   # oval, sent to the FE in ready (spec §4.4)
-max_offset = 0.08        # max centre offset from the oval
-min_ratio = 0.70         # face width / oval width
-max_ratio = 1.05
+max_offset = 0.08        # max centre offset from the oval; calibrated: max(0.08, max|dx|,|dy| 0.05 + 0.02)
+min_ratio = 0.65         # face width / oval width; calibrated: enroll min 0.71 − 0.05
+max_ratio = 0.85         # calibrated: enroll max 0.78 + 0.05
 settle_ms = 1000
 collect_ms = 1500
 collect_max_ms = 3000
@@ -46,7 +46,7 @@ max_pitch = 15
 max_roll = 10
 min_brightness = 70
 max_brightness = 200
-min_sharpness = 40.0
+min_sharpness = 205.0    # calibrated: attempts p5 205.87 (enroll p5 728 would fail most real frames)
 
 [stream.search]
 settle_ms = 300
@@ -60,4 +60,4 @@ max_pitch = 25
 max_roll = 25
 min_brightness = 50
 max_brightness = 220
-min_sharpness = 20.0
+min_sharpness = 102.5    # half the enroll value
