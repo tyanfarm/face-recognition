@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from app.config import Settings, Target, load_settings
@@ -48,7 +50,7 @@ def test_stream_table_overrides_and_rejects_unknown(tmp_path):
 def test_api_keys_env_overrides(tmp_path, monkeypatch):
     p = tmp_path / "c.toml"; p.write_text('api_keys = ["a"]\n')
     assert load_settings(p).api_keys == ["a"]
-    monkeypatch.setenv("FACE_API_KEYS", " k1, ,k2 ")
+    monkeypatch.setenv("FACE_API_KEY", " k1, ,k2 ")
     assert load_settings(p).api_keys == ["k1", "k2"]
 
 
@@ -75,10 +77,29 @@ def test_api_keys_must_be_ws_subprotocol_tokens(tmp_path, monkeypatch):
     p = tmp_path / "c.toml"; p.write_text('api_keys = ["ok_KEY-1.2~3"]\n')
     assert load_settings(p).api_keys == ["ok_KEY-1.2~3"]
     for bad in ("abc/def", "abc=", "a b", "a,b;c", 'a"b'):
-        monkeypatch.setenv("FACE_API_KEYS", bad)
+        monkeypatch.setenv("FACE_API_KEY", bad)
         with pytest.raises(ValueError):
             load_settings(p)
-    monkeypatch.delenv("FACE_API_KEYS")
+    monkeypatch.delenv("FACE_API_KEY")
     p.write_text('api_keys = ["x/y"]\n')
     with pytest.raises(ValueError):
         load_settings(p)
+
+
+def test_dotenv_next_to_config_is_read(tmp_path, monkeypatch):
+    for v in ("FACE_API_KEY", "FACE_ADMIN_USER", "FACE_ADMIN_PASSWORD"):
+        monkeypatch.delenv(v, raising=False)
+    p = tmp_path / "c.toml"; p.write_text('api_keys = ["toml"]\n')
+    (tmp_path / ".env").write_text('FACE_API_KEY=k1\nFACE_ADMIN_USER=admin\nFACE_ADMIN_PASSWORD="pw"\n')
+    s = load_settings(p)
+    assert (s.api_keys, s.admin_user, s.admin_password) == (["k1"], "admin", "pw")
+    assert "FACE_API_KEY" not in os.environ                 # read, not exported into the process
+    monkeypatch.setenv("FACE_ADMIN_USER", "real")            # the real environment wins over .env
+    assert load_settings(p).admin_user == "real"
+
+
+def test_old_env_name_is_ignored(tmp_path, monkeypatch):
+    monkeypatch.delenv("FACE_API_KEY", raising=False)
+    p = tmp_path / "c.toml"; p.write_text('api_keys = ["toml"]\n')
+    monkeypatch.setenv("FACE_API_KEYS", "old")
+    assert load_settings(p).api_keys == ["toml"]

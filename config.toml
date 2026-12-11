@@ -1,4 +1,4 @@
-api_keys = []            # or env FACE_API_KEYS (comma-separated); never commit real keys
+api_keys = []            # or env FACE_API_KEY / .env (comma-separated); never commit real keys
 threshold = 0.4          # giá trị khởi điểm, chỉnh khi có dữ liệu
 min_norm = 15.0          # giá trị khởi điểm, chỉnh khi có dữ liệu
 det_score_min = 0.6

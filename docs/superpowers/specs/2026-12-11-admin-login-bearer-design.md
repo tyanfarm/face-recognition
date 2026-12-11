@@ -11,7 +11,7 @@ sent the standard way, and the demo pages to get that key by logging in as admin
 
 - Remove `demo_mode` (setting, config key, code path, tests, docs).
 - Every route except static files, `/api/health` and `POST /auth/login` needs `Authorization: Bearer <key>`,
-  where `<key>` is one of `api_keys` / `FACE_API_KEYS`. `x-api-key` is no longer accepted.
+  where `<key>` is one of `api_keys` / `FACE_API_KEY` (renamed from `FACE_API_KEYS`; read from env or the `.env` next to `config.toml`). `x-api-key` is no longer accepted.
 - Demo pages: admin logs in once with username + password; the pages then send the key on every request.
 
 ## Non-goals / anti-goals

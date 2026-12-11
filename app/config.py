@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 import tomli
+from dotenv import dotenv_values
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _PATH_FIELDS = ("data_dir", "model_path", "det_model_path")
@@ -144,7 +145,13 @@ def load_settings(path: Path | None = None) -> Settings:
     unknown = set(data) - known
     if unknown:
         raise ValueError(f"Key cấu hình không hợp lệ: {sorted(unknown)}")
-    env_keys = os.environ.get("FACE_API_KEYS")
+    dotenv = {k: v for k, v in dotenv_values(root / ".env").items() if v is not None}   # không ghi vào os.environ
+
+    def env(var: str) -> str | None:
+        """Biến môi trường thật trước, rồi tới .env cạnh file config."""
+        return os.environ[var] if var in os.environ else dotenv.get(var)
+
+    env_keys = env("FACE_API_KEY")
     if env_keys is not None and env_keys.strip():
         data["api_keys"] = [k.strip() for k in env_keys.split(",") if k.strip()]
     bad = [k for k in data.get("api_keys", []) if not _TOKEN.fullmatch(k)]
@@ -152,7 +159,7 @@ def load_settings(path: Path | None = None) -> Settings:
         raise ValueError("API key chỉ được chứa chữ, số và !#$%&'*+-.^_`|~ (để gửi được qua WebSocket subprotocol); "
                          "tạo bằng: python -c 'import secrets; print(secrets.token_urlsafe(32))'")
     for name, var in _ENV_ONLY.items():
-        data[name] = os.environ.get(var, "").strip()
+        data[name] = (env(var) or "").strip()
     s = Settings(**data, **profiles, root=root)
     resolved = {}
     for name in _PATH_FIELDS:

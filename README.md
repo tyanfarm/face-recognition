@@ -36,13 +36,13 @@ Mở http://localhost:8000. Trình duyệt chỉ cho dùng camera trên `localho
 **Auth.** Mọi route trừ file tĩnh, `/api/health` và `POST /auth/login` cần header `Authorization: Bearer <key>`
 (header `x-api-key` cũ không còn được chấp nhận). Cấu hình qua biến môi trường, chép `.env.example` thành `.env` rồi điền:
 
-- `FACE_API_KEYS`: các key, phân tách bằng dấu phẩy (ghi đè `api_keys` trong `config.toml`). Không commit key thật.
+- `FACE_API_KEY`: key (nhiều key thì phân tách bằng dấu phẩy) (ghi đè `api_keys` trong `config.toml`). Không commit key thật.
   Key chỉ gồm chữ, số và `!#$%&'*+-.^_`|~` (không có `/`, `=`, dấu cách) vì trang demo gửi nó qua WebSocket subprotocol;
   tạo bằng `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Key sai dạng → server báo lỗi khi khởi động.
 - `FACE_ADMIN_USER`, `FACE_ADMIN_PASSWORD`: tài khoản admin của các trang demo. Chỉ đọc từ môi trường, không đặt trong `config.toml`.
 
-Chạy kèm `.env`: `uv run --env-file .env uvicorn app.main:app --port 8000`.
-Mở trang demo sẽ thấy form đăng nhập; đăng nhập đúng thì `POST /auth/login` trả về key đầu tiên trong `FACE_API_KEYS`,
+Server tự đọc `.env` cạnh `config.toml` (biến môi trường thật được ưu tiên hơn), nên chỉ cần `uv run uvicorn app.main:app --port 8000`.
+Mở trang demo sẽ thấy form đăng nhập; đăng nhập đúng thì `POST /auth/login` trả về key (đầu tiên) trong `FACE_API_KEY`,
 trang lưu key trong `sessionStorage` (mất khi đóng tab) và tự gửi `Authorization: Bearer` cho mọi request.
 Trình duyệt không đặt được header khi mở WebSocket, nên trang demo gửi key qua subprotocol `bearer, <key>`;
 client khác gửi header `Authorization` như bình thường. Thiếu tài khoản admin hoặc key → đăng nhập trả 503 `LOGIN_DISABLED`.
