@@ -145,11 +145,29 @@ def main() -> int:
             r = run_page(page, ws_msgs, f"{BASE}/identify.html", lambda: page.click("#start"))
             top = (r.get("matched") or {}).get("user_id")
             print("search:", f"{r.get('status')} {top}" if r.get("type") == "result" else f"error {r.get('code')}")
+            ok = r.get("status") == "matched" and top == "smoke1"
+
+            page.goto(f"{BASE}/stats.html")
+            page.wait_for_selector("img.thumb", timeout=10000)
+            page.wait_for_function("[...document.querySelectorAll('img.thumb')].every(i => i.complete)", timeout=10000)
+            loaded = page.evaluate("[...document.querySelectorAll('img.thumb')].map(i => i.naturalWidth > 0)")
+            print("stats thumbnails loaded:", f"{sum(loaded)}/{len(loaded)}")
+            ok = ok and bool(loaded) and all(loaded)
+
+            page.evaluate("sessionStorage.setItem('faceApiKey', 'stale-key')")
+            page.goto(f"{BASE}/identify.html")
+            try:
+                page.wait_for_selector("#login-form", timeout=10000)
+                print("stale key -> login form: yes")
+            except Exception:
+                print("stale key -> login form: no")
+                ok = False
+            errors[:] = [e for e in errors if "401" not in e]     # the 401 that triggers the re-login is expected
             print("js errors:", len(errors))
             for e in errors:
                 print("  ", e)
             browser.close()
-            return 0 if (r.get("status") == "matched" and top == "smoke1" and not errors) else 1
+            return 0 if (ok and not errors) else 1
     finally:
         if pidfile.exists():
             pid = pidfile.read_text().strip()

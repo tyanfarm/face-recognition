@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Literal
@@ -10,6 +11,7 @@ import tomli
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _PATH_FIELDS = ("data_dir", "model_path", "det_model_path")
+_TOKEN = re.compile(r"[A-Za-z0-9!#$%&'*+\-.^_`|~]+")   # RFC 7230 token: hợp lệ làm Sec-WebSocket-Protocol
 _ENV_ONLY = {"admin_user": "FACE_ADMIN_USER", "admin_password": "FACE_ADMIN_PASSWORD"}  # bí mật: không đọc từ TOML
 
 
@@ -145,6 +147,10 @@ def load_settings(path: Path | None = None) -> Settings:
     env_keys = os.environ.get("FACE_API_KEYS")
     if env_keys is not None and env_keys.strip():
         data["api_keys"] = [k.strip() for k in env_keys.split(",") if k.strip()]
+    bad = [k for k in data.get("api_keys", []) if not _TOKEN.fullmatch(k)]
+    if bad:
+        raise ValueError("API key chỉ được chứa chữ, số và !#$%&'*+-.^_`|~ (để gửi được qua WebSocket subprotocol); "
+                         "tạo bằng: python -c 'import secrets; print(secrets.token_urlsafe(32))'")
     for name, var in _ENV_ONLY.items():
         data[name] = os.environ.get(var, "").strip()
     s = Settings(**data, **profiles, root=root)

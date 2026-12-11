@@ -14,6 +14,7 @@ let last = null; // last result or error message
 const recent = [];
 
 async function init() {
+  await api.getFaces();          // gọi có auth: key sai → 401 → về form đăng nhập (WS bị từ chối chỉ thấy close 1006)
   const health = await api.getHealth();
   $("thr").value = health.threshold;
   $("thr-val").textContent = Number(health.threshold).toFixed(2);

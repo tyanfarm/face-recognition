@@ -113,13 +113,28 @@ function renderLog() {
     const status = a.status === "scored" ? '<span class="badge ok">scored</span>'
       : `<span class="badge bad">từ chối: ${esc(REASON[a.reject_reason] ?? a.reject_reason)}</span>`;
     return `<tr class="${a.labeled ? "" : "unlabeled"}">
-      <td>${a.image_path ? `<a href="/api/images/${encodeURI(a.image_path)}" target="_blank"><img class="thumb" src="/api/images/${encodeURI(a.image_path)}" loading="lazy"></a>` : ""}</td>
+      <td>${a.image_path ? `<a target="_blank"><img class="thumb" data-path="${esc(a.image_path)}"></a>` : ""}</td>
       <td>${esc(new Date(a.created_at).toLocaleString("vi-VN"))}</td>
       <td><select data-id="${a.id}" data-act="label" ${a.status === "rejected" ? "" : ""}>${opts.join("")}</select></td>
       <td>${top ? `${esc(top.name ?? `#${top.user_id}`)} (${fmt(top.score)})` : "—"}</td>
       <td>${status} ${a.stale ? '<span class="badge warn">template cũ</span>' : ""}</td>
       <td><input type="checkbox" data-id="${a.id}" data-act="exclude" ${a.excluded ? "checked" : ""}></td></tr>`;
   }).join("") : '<tr><td colspan="6" class="muted">Chưa có lần quét nào</td></tr>';
+  loadThumbs();
+}
+
+let thumbUrls = [];
+/** Tải ảnh có Bearer rồi gắn object URL cho <img> và link mở tab mới; URL của lần vẽ trước được revoke. */
+function loadThumbs() {
+  thumbUrls.forEach(u => URL.revokeObjectURL(u));
+  thumbUrls = [];
+  for (const img of $("log").querySelectorAll("img.thumb[data-path]")) {
+    api.imageUrl(img.dataset.path).then(u => {
+      thumbUrls.push(u);
+      img.src = u;
+      img.parentElement.href = u;
+    }).catch(() => { img.alt = "Không tải được ảnh"; });
+  }
 }
 
 async function load() {

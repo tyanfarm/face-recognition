@@ -37,6 +37,8 @@ Mở http://localhost:8000. Trình duyệt chỉ cho dùng camera trên `localho
 (header `x-api-key` cũ không còn được chấp nhận). Cấu hình qua biến môi trường, chép `.env.example` thành `.env` rồi điền:
 
 - `FACE_API_KEYS`: các key, phân tách bằng dấu phẩy (ghi đè `api_keys` trong `config.toml`). Không commit key thật.
+  Key chỉ gồm chữ, số và `!#$%&'*+-.^_`|~` (không có `/`, `=`, dấu cách) vì trang demo gửi nó qua WebSocket subprotocol;
+  tạo bằng `python -c 'import secrets; print(secrets.token_urlsafe(32))'`. Key sai dạng → server báo lỗi khi khởi động.
 - `FACE_ADMIN_USER`, `FACE_ADMIN_PASSWORD`: tài khoản admin của các trang demo. Chỉ đọc từ môi trường, không đặt trong `config.toml`.
 
 Chạy kèm `.env`: `uv run --env-file .env uvicorn app.main:app --port 8000`.

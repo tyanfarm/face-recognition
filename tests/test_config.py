@@ -69,3 +69,16 @@ def test_admin_credentials_from_env_only(tmp_path, monkeypatch):
         p.write_text(f'{key} = "x"\n')
         with pytest.raises(ValueError):
             load_settings(p)
+
+
+def test_api_keys_must_be_ws_subprotocol_tokens(tmp_path, monkeypatch):
+    p = tmp_path / "c.toml"; p.write_text('api_keys = ["ok_KEY-1.2~3"]\n')
+    assert load_settings(p).api_keys == ["ok_KEY-1.2~3"]
+    for bad in ("abc/def", "abc=", "a b", "a,b;c", 'a"b'):
+        monkeypatch.setenv("FACE_API_KEYS", bad)
+        with pytest.raises(ValueError):
+            load_settings(p)
+    monkeypatch.delenv("FACE_API_KEYS")
+    p.write_text('api_keys = ["x/y"]\n')
+    with pytest.raises(ValueError):
+        load_settings(p)

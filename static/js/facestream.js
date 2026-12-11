@@ -57,7 +57,14 @@ export async function openStream({ video, overlay, hintEl, query, onResult, onEr
   if (video.videoWidth) video.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
 
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${location.host}/faces/stream?${query}&hints=true`, wsProtocols(getKey()));
+  let ws;
+  try {
+    ws = new WebSocket(`${proto}//${location.host}/faces/stream?${query}&hints=true`, wsProtocols(getKey()));
+  } catch (e) {                   // vd. key không hợp lệ làm subprotocol: tắt camera trước khi báo lỗi
+    media.getTracks().forEach(t => t.stop());
+    video.srcObject = null;
+    throw e;
+  }
   ws.binaryType = "arraybuffer";
   const canvas = document.createElement("canvas");
   let longSide = 640, quality = 0.85, waiting = false, target = null, finished = false, lastSent = 0;

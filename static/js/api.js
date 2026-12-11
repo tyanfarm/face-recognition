@@ -34,6 +34,15 @@ async function request(method, url, { json, form } = {}) {
 }
 
 export const getHealth = () => request("GET", "/api/health");
+
+/** Ảnh cần key nên <img src> không dùng được: tải bằng fetch có Bearer, trả object URL (nhớ revoke). */
+export async function imageUrl(path) {
+  const key = getKey();
+  const res = await fetch(`/api/images/${encodeURI(path)}`, { headers: key ? authHeader(key) : {} });
+  if (res.status === 401 && key) { clearKey(); location.reload(); }
+  if (!res.ok) throw new Error(`Lỗi ảnh (${res.status})`);
+  return URL.createObjectURL(await res.blob());
+}
 export const getFaces = () => request("GET", "/faces");
 export const deleteFace = id => request("DELETE", `/faces/${encodeURIComponent(id)}`);
 export const getAttempts = () => request("GET", "/api/attempts");

@@ -21,12 +21,13 @@
   </div>
 </main>
 <script type="module">
-  import { getHealth } from "/js/api.js";
+  import { getFaces, getHealth } from "/js/api.js";
   import { nav, esc } from "/js/ui.js";
   import { requireLogin } from "/js/auth.js";
   nav("index.html");
   await requireLogin();
   const el = document.getElementById("health");
+  getFaces().catch(() => {});   // gọi có auth: key sai → 401 → form đăng nhập
   getHealth()
     .then(h => { el.innerHTML = `Model: <b>${esc(h.model_version)}</b> · Provider: <b>${esc(h.provider)}</b> · Ngưỡng mặc định: <b>${h.threshold}</b>`; })
     .catch(e => { el.innerHTML = `<span class="error">${esc(e.message)}</span>`; });
