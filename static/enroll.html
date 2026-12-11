@@ -11,21 +11,25 @@
 <main class="grid">
   <section>
     <div class="card">
-      <h2>Thêm người</h2>
-      <form id="create" class="row">
-        <input type="text" id="name" placeholder="Tên" maxlength="100" required>
-        <button class="primary" type="submit">Thêm</button>
+      <h2>Đăng ký khuôn mặt</h2>
+      <form id="enroll-form">
+        <div class="row">
+          <input type="text" id="user-id" placeholder="user_id" required>
+          <input type="text" id="name" placeholder="Tên (tuỳ chọn)" maxlength="100">
+        </div>
+        <label class="row"><input type="checkbox" id="overwrite"> Ghi đè nếu đã có khuôn mặt</label>
+        <button class="primary" type="submit" id="start">Bắt đầu</button>
       </form>
-      <p id="create-msg" class="error"></p>
+      <p id="form-msg" class="error"></p>
     </div>
     <div class="card">
-      <h2>Danh sách</h2>
-      <table><thead><tr><th>Tên</th><th>Trạng thái</th><th></th></tr></thead><tbody id="persons"></tbody></table>
+      <h2>Đã đăng ký</h2>
+      <table><thead><tr><th>user_id</th><th>Tên</th><th></th></tr></thead><tbody id="faces"></tbody></table>
     </div>
   </section>
   <section>
     <div class="card" id="capture-card">
-      <h2 id="capture-title">Chọn một người để đăng ký</h2>
+      <h2 id="capture-title">Nhập user_id rồi bấm "Bắt đầu"</h2>
       <div id="capture-area" class="hidden">
         <div class="cam"><video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas></div>
         <div id="guide" class="guide"></div>

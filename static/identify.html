@@ -21,22 +21,21 @@
     <div class="card">
       <h2>Các phiên gần đây</h2>
       <div id="session" class="muted">Chưa có phiên nào</div>
-      <p class="muted" style="font-size:.85rem">Mỗi lần gửi ảnh được lưu chưa gắn nhãn.
+      <p class="muted" style="font-size:.85rem">Mỗi lần quét được lưu chưa gắn nhãn.
         Gắn nhãn đúng ở <a href="/stats.html">trang Thống kê</a> để tính FAR/FRR.</p>
     </div>
   </section>
   <section>
     <div class="card">
       <div id="capture-area" class="hidden">
-        <div id="multi" class="banner warn hidden">Có nhiều hơn một khuôn mặt — chỉ để một người trong khung</div>
         <div class="cam"><video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas></div>
         <div id="guide" class="guide"></div>
         <div class="row">
-          <button id="again" class="primary hidden">Nhận diện lại</button>
+          <button id="again" class="primary hidden">Quét lại</button>
           <button id="close">Tắt camera</button>
         </div>
       </div>
-      <div id="placeholder" class="muted">Bấm "Bắt đầu nhận diện". Hệ thống sẽ tự thử lại đến khi nhận ra khuôn mặt.</div>
+      <div id="placeholder" class="muted">Bấm "Bắt đầu nhận diện". Mỗi lần quét cho một kết quả; bấm "Quét lại" để quét tiếp.</div>
       <div id="result" style="margin-top:12px"></div>
     </div>
   </section>

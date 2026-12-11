@@ -1,103 +1,101 @@
-import { FaceCapture } from "./capture.js";
 import * as api from "./api.js";
-import { esc, nav, renderFrames } from "./ui.js";
+import { requireLogin } from "./auth.js";
+import { openStream } from "./facestream.js";
+import { esc, fmt, nav } from "./ui.js";
 
 nav("enroll.html");
+await requireLogin();      // không có key → form đăng nhập, phần dưới không chạy
 
 const $ = id => document.getElementById(id);
-let current = null; // người đang đăng ký {id, name}
-let capture = null;
+let stream = null;
+let current = null; // {userId, name, overwrite}
 
-async function loadPersons() {
-  const persons = await api.getPersons();
-  $("persons").innerHTML = persons.length ? persons.map(p => `<tr>
-      <td>${esc(p.name)}</td>
-      <td>${p.enrolled ? '<span class="badge ok">Đã đăng ký</span>' : '<span class="badge warn">Chưa đăng ký</span>'}</td>
+async function loadFaces() {
+  const faces = await api.getFaces();
+  $("faces").innerHTML = faces.length ? faces.map(f => `<tr>
+      <td><code>${esc(f.user_id)}</code></td>
+      <td>${esc(f.name)}</td>
       <td><div class="row nowrap">
-        <button data-act="enroll" data-id="${p.id}" data-name="${esc(p.name)}">${p.enrolled ? "Đăng ký lại" : "Đăng ký"}</button>
-        <button class="danger" data-act="delete" data-id="${p.id}" data-name="${esc(p.name)}">Xoá</button>
+        <button data-act="redo" data-id="${esc(f.user_id)}" data-name="${esc(f.name)}">Đăng ký lại</button>
+        <button class="danger" data-act="delete" data-id="${esc(f.user_id)}" data-name="${esc(f.name)}">Xoá</button>
       </div></td></tr>`).join("")
     : '<tr><td colspan="3" class="muted">Chưa có ai</td></tr>';
+  return faces;
 }
 
-$("create").addEventListener("submit", async ev => {
+$("enroll-form").addEventListener("submit", async ev => {
   ev.preventDefault();
-  $("create-msg").textContent = "";
-  try {
-    await api.createPerson($("name").value);
-    $("name").value = "";
-    await loadPersons();
-  } catch (e) {
-    $("create-msg").textContent = e.message;
+  $("form-msg").textContent = "";
+  const userId = $("user-id").value;
+  if (!userId.trim()) { $("form-msg").textContent = "Cần nhập user_id"; return; }
+  current = { userId, name: $("name").value.trim(), overwrite: $("overwrite").checked };
+  // A browser cannot read the HTTP status of a rejected WS handshake, so check FACE_EXISTS here first.
+  if (!current.overwrite) {
+    const faces = await api.getFaces().catch(() => []);
+    if (faces.some(f => f.user_id === userId)) {
+      $("form-msg").textContent = "Người dùng này đã có khuôn mặt — chọn \"Ghi đè\" để đăng ký lại";
+      return;
+    }
   }
+  await startScan();
 });
 
-$("persons").addEventListener("click", async ev => {
+$("faces").addEventListener("click", async ev => {
   const b = ev.target.closest("button");
   if (!b) return;
-  const id = Number(b.dataset.id), name = b.dataset.name;
+  const id = b.dataset.id, name = b.dataset.name;
   if (b.dataset.act === "delete") {
     if (!confirm(`Xoá "${name}"? Template và ảnh đăng ký sẽ bị xoá; log nhận diện của người này bị loại khỏi thống kê.`)) return;
-    try { await api.deletePerson(id); } catch (e) { alert(e.message); }
-    if (current?.id === id) closeCapture();
-    await loadPersons();
+    try { await api.deleteFace(id); } catch (e) { alert(e.message); }
+    await loadFaces();
   } else {
-    current = { id, name };
-    await openCapture();
+    $("user-id").value = id;
+    $("name").value = name;
+    $("overwrite").checked = true;
+    $("user-id").focus();
   }
 });
 
-async function openCapture() {
-  $("capture-title").textContent = `Đăng ký: ${current.name}`;
+async function startScan() {
+  stream?.close();
+  const user = current;
+  $("capture-title").textContent = `Đăng ký: ${user.name || user.userId}`;
   $("capture-area").classList.remove("hidden");
-  $("result").innerHTML = "";
-  $("guide").textContent = "Đang mở camera…";
-  try {
-    if (!capture) {
-      capture = new FaceCapture($("video"), $("overlay"), {
-        onGuide: (code, message) => { $("guide").textContent = message; },
-        onFrames: onFrames,
-      });
-    }
-    await capture.init();
-    startScan();
-  } catch (e) {
-    $("guide").innerHTML = `<span class="error">Không mở được camera / MediaPipe: ${esc(e.message)}</span>`;
-  }
-}
-
-function startScan() {
   $("rescan").classList.add("hidden");
   $("result").innerHTML = "";
-  capture.start();
-}
-
-async function onFrames(blobs) {
-  $("guide").textContent = "Đang xử lý…";
-  const person = current;
+  $("guide").textContent = "Đang mở camera…";
+  const q = new URLSearchParams({ mode: "enroll", user_id: user.userId, overwrite: String(user.overwrite) });
+  if (user.name) q.set("name", user.name);
   try {
-    const r = await api.enroll(person.id, blobs);
-    $("guide").innerHTML = `<span class="ok">Đã lưu template cho ${esc(person.name)}</span>`;
-    $("result").innerHTML = "<div></div>";
-    renderFrames($("result").firstChild, r.frames, blobs);
-    await loadPersons();
+    stream = await openStream({
+      video: $("video"), overlay: $("overlay"), hintEl: $("guide"), query: q.toString(),
+      onResult: async r => {
+        $("guide").innerHTML = `<span class="ok">Đã lưu template cho ${esc(r.name)}</span>`;
+        $("result").innerHTML = `<p class="muted">template #${r.template_id} · ${r.created ? "người dùng mới" : "ghi đè"} ·
+          ${r.quality.frames_used} frame · norm ${fmt(r.quality.norm, 1)}</p>`;
+        current = { ...user, overwrite: true };
+        $("rescan").classList.remove("hidden");
+        await loadFaces();
+      },
+      onError: e => {
+        $("guide").innerHTML = `<span class="error">${esc(e.message)}</span>`;
+        $("rescan").classList.remove("hidden");
+      },
+    });
   } catch (e) {
-    $("guide").innerHTML = `<span class="error">${esc(e.message)}</span>`;
-    $("result").innerHTML = "<div></div>";
-    if (e.body?.frames) renderFrames($("result").firstChild, e.body.frames, blobs);
+    $("guide").innerHTML = `<span class="error">Không mở được camera: ${esc(e.message)}</span>`;
   }
-  $("rescan").classList.remove("hidden");
 }
 
 function closeCapture() {
-  capture?.close();
+  stream?.close();
+  stream = null;
   $("capture-area").classList.add("hidden");
-  $("capture-title").textContent = "Chọn một người để đăng ký";
+  $("capture-title").textContent = 'Nhập user_id rồi bấm "Bắt đầu"';
   $("result").innerHTML = "";
-  current = null;
 }
 
 $("rescan").addEventListener("click", startScan);
 $("close").addEventListener("click", closeCapture);
 
-loadPersons().catch(e => { $("persons").innerHTML = `<tr><td colspan="3" class="error">${esc(e.message)}</td></tr>`; });
+loadFaces().catch(e => { $("faces").innerHTML = `<tr><td colspan="3" class="error">${esc(e.message)}</td></tr>`; });

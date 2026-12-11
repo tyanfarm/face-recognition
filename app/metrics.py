@@ -13,7 +13,7 @@ HIST_EDGES = np.round(np.linspace(-0.2, 1.0, 61), 2)
 
 @dataclass
 class AttemptForStats:
-    true_person_id: int | None
+    true_user_id: str | None
     status: str  # "scored" | "rejected"
     reject_reason: str | None
     scores: list[ScoreEntry]
@@ -25,9 +25,9 @@ def _rate(num: int, den: int) -> float | None:
     return None if den == 0 else num / den
 
 
-def compute_stats(attempts: list[AttemptForStats], current_templates: dict[int, int],
+def compute_stats(attempts: list[AttemptForStats], current_templates: dict[str, int],
                   threshold: float, target_far: float) -> dict:
-    """current_templates: person_id → template_id hiện hành. Lần quét chưa gắn nhãn bị bỏ qua."""
+    """current_templates: user_id → template_id hiện hành. Lần quét chưa gắn nhãn bị bỏ qua."""
     n_unlabeled = sum(1 for a in attempts if not a.labeled)
     attempts = [a for a in attempts if a.labeled]
     genuine: list[float] = []
@@ -43,30 +43,30 @@ def compute_stats(attempts: list[AttemptForStats], current_templates: dict[int, 
         if a.status == "rejected":
             n_rejected += 1
             reasons[a.reject_reason or "UNKNOWN"] += 1
-            if a.true_person_id is not None:
+            if a.true_user_id is not None:
                 # chỉ tính vào FTA genuine nếu lần quét thuộc template hiện hành của người đó
-                if a.label_template_id is not None and current_templates.get(a.true_person_id) == a.label_template_id:
+                if a.label_template_id is not None and current_templates.get(a.true_user_id) == a.label_template_id:
                     gen_attempts += 1
                     gen_rejected += 1
                 else:
                     stale += 1
             continue
-        valid = [e for e in a.scores if current_templates.get(e.person_id) == e.template_id]
-        if a.true_person_id is not None:
-            if not any(e.person_id == a.true_person_id for e in valid):
+        valid = [e for e in a.scores if current_templates.get(e.user_id) == e.template_id]
+        if a.true_user_id is not None:
+            if not any(e.user_id == a.true_user_id for e in valid):
                 stale += 1
                 continue
             gen_attempts += 1
         for e in valid:
-            (genuine if e.person_id == a.true_person_id else impostor).append(e.score)
+            (genuine if e.user_id == a.true_user_id else impostor).append(e.score)
         top = max(valid, key=lambda e: e.score) if valid else None
         accepted = top is not None and top.score >= threshold
-        if a.true_person_id is None:
+        if a.true_user_id is None:
             n_unknown += 1
             unknown_fa += int(accepted)
         else:
             n_known += 1
-            if accepted and top.person_id == a.true_person_id:
+            if accepted and top.user_id == a.true_user_id:
                 known_correct += 1
             elif accepted:
                 known_mis += 1

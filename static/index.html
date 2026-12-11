@@ -11,7 +11,7 @@
 <main>
   <div class="card">
     <h2>Demo đánh giá độ chính xác nhận diện khuôn mặt</h2>
-    <p class="muted">SCRFD-10G (phát hiện) + AdaFace IR-101 WebFace12M (nhận diện). Hướng dẫn đặt mặt chạy bằng MediaPipe trên trình duyệt.</p>
+    <p class="muted">SCRFD-10G (phát hiện) + AdaFace IR-101 WebFace12M (nhận diện). Hướng dẫn đặt mặt và chọn ảnh chạy trên server (WebSocket <code>/faces/stream</code>).</p>
     <ol>
       <li><a href="/enroll.html">Đăng ký</a>: tạo người, quét khuôn mặt để lưu template.</li>
       <li><a href="/identify.html">Nhận diện</a>: chọn người đang test (hoặc "Người lạ"), quét nhiều lần ở nhiều điều kiện.</li>
@@ -21,10 +21,13 @@
   </div>
 </main>
 <script type="module">
-  import { getHealth } from "/js/api.js";
+  import { getFaces, getHealth } from "/js/api.js";
   import { nav, esc } from "/js/ui.js";
+  import { requireLogin } from "/js/auth.js";
   nav("index.html");
+  await requireLogin();
   const el = document.getElementById("health");
+  getFaces().catch(() => {});   // gọi có auth: key sai → 401 → form đăng nhập
   getHealth()
     .then(h => { el.innerHTML = `Model: <b>${esc(h.model_version)}</b> · Provider: <b>${esc(h.provider)}</b> · Ngưỡng mặc định: <b>${h.threshold}</b>`; })
     .catch(e => { el.innerHTML = `<span class="error">${esc(e.message)}</span>`; });
