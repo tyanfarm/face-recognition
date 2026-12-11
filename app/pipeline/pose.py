@@ -38,7 +38,7 @@ def estimate_pose(kps: np.ndarray, img_w: int, img_h: int) -> Pose:
     # face off the image centre is not read as turned (spec §5.1 step 5 is appearance-based too).
     pcx, pcy = pts.mean(0)
     K = np.array([[f, 0, pcx], [0, f, pcy], [0, 0, 1]], np.float64)
-    ok, rvec, _ = cv2.solvePnP(MODEL_5PT, pts, K, None, flags=cv2.SOLVEPNP_EPNP)
+    ok, rvec, _ = cv2.solvePnP(MODEL_5PT, pts, K, None, flags=cv2.SOLVEPNP_SQPNP)   # EPnP jitters ~10° on 5 near-coplanar points
     if not ok:
         yaw = pitch = 90.0
     else:

@@ -9,9 +9,9 @@ import numpy as np
 
 from ..config import Settings, StreamProfile
 from .detector import Detection
-from .photometry import brightness, sharpness
+from .photometry import masked_brightness_sharpness
 from .pose import estimate_pose
-from .preprocess import align_face
+from .preprocess import align_face, similarity_matrix
 from .types import FrameCode
 
 
@@ -94,11 +94,14 @@ def assess(img: np.ndarray, dets: list[Detection], prof: StreamProfile, s: Setti
         return out(FrameCode.POSE, detail=f"yaw {pose.yaw:.1f} pitch {pose.pitch - s.pitch_offset:.1f} roll {pose.roll:.1f}")
     aligned = align_face(img, d.kps)
     gray = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
-    b = brightness(gray)
+    # pixels of the crop that come from the image (the embedding crop keeps its black border)
+    valid = cv2.warpAffine(np.full((h, w), 255, np.uint8), similarity_matrix(d.kps), (112, 112),
+                           flags=cv2.INTER_NEAREST, borderValue=0)
+    b, sharp = masked_brightness_sharpness(gray, valid)
     if b < prof.min_brightness:
         return out(FrameCode.DARK, aligned)
     if b > prof.max_brightness:
         return out(FrameCode.BRIGHT, aligned)
-    if sharpness(gray) < prof.min_sharpness:
+    if sharp < prof.min_sharpness:
         return out(FrameCode.BLUR, aligned)
     return out(FrameCode.OK, aligned)

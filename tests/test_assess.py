@@ -63,3 +63,15 @@ def test_dark_and_blur():
     assert assess(dark, [face_det(640, 480)], E, S, phase="guide").code == FrameCode.DARK
     flat = np.full((480, 640, 3), 128, np.uint8)
     assert assess(flat, [face_det(640, 480)], E, S, phase="guide").code == FrameCode.BLUR
+
+
+def test_blurred_face_at_frame_edge_is_still_blur():
+    # the aligned crop overhangs the box; its black border must not count as sharp detail
+    blurred = cv2.GaussianBlur(img(), (0, 0), 6)
+    w = 0.85 * 0.45 * 640
+    d = face_det(640, 480, cx=1 - (w / 2 + 2) / 640, cy=0.5)    # box 2 px from the left edge
+    assert d.bbox[0] >= 0
+    a = assess(blurred, [d], Q, S, phase="collect")
+    assert a.code == FrameCode.BLUR, a
+    centred = assess(blurred, [face_det(640, 480)], Q, S, phase="collect")
+    assert centred.code == FrameCode.BLUR

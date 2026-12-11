@@ -8,7 +8,7 @@ top_k_frames = 3
 min_good_frames = 2      # REST: số ảnh tốt tối thiểu
 consistency_min = 0.5
 iou_min = 0.3
-pitch_offset = 4.5       # calibrated: midpoint of enroll pitch range −9.98…19.42 (scripts/calibrate_stream.py, 2026-12-11)
+pitch_offset = 11.0      # calibrated: enroll median pitch 10.88, SQPnP (scripts/calibrate_stream.py, 2026-12-11)
 background_ratio = 0.6   # mặt hẹp hơn 0.6 × mặt chính = người phía sau, bỏ qua
 max_images = 8
 max_frame_bytes = 300000
