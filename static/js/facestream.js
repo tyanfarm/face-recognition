@@ -1,6 +1,8 @@
 // Thin WS client for /faces/stream (spec §9.1): camera → JPEG frames → server; shows guide text and draws
 // the oval (enroll) or the mirrored face box (search). All decisions are made by the server.
 
+import { getKey, wsProtocols } from "./auth.js";
+
 /** Downscale only, keep the camera's aspect ratio. */
 export function frameSize(vw, vh, longSide) {
   const s = Math.min(1, longSide / Math.max(vw, vh));
@@ -44,7 +46,7 @@ function drawBox(overlay, box, ok) {
 
 /**
  * Open the camera and a /faces/stream connection. Calls onResult(msg) or onError({code, message}) once.
- * query: e.g. "mode=search&top_k=5". The demo connects directly and relies on demo_mode on the server.
+ * query: e.g. "mode=search&top_k=5". The API key goes in the subprotocol (browsers cannot set WS headers).
  */
 export async function openStream({ video, overlay, hintEl, query, onResult, onError }) {
   const media = await navigator.mediaDevices.getUserMedia({
@@ -55,7 +57,7 @@ export async function openStream({ video, overlay, hintEl, query, onResult, onEr
   if (video.videoWidth) video.parentElement.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
 
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${location.host}/faces/stream?${query}&hints=true`);
+  const ws = new WebSocket(`${proto}//${location.host}/faces/stream?${query}&hints=true`, wsProtocols(getKey()));
   ws.binaryType = "arraybuffer";
   const canvas = document.createElement("canvas");
   let longSide = 640, quality = 0.85, waiting = false, target = null, finished = false, lastSent = 0;

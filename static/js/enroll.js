@@ -1,8 +1,10 @@
 import * as api from "./api.js";
+import { requireLogin } from "./auth.js";
 import { openStream } from "./facestream.js";
 import { esc, fmt, nav } from "./ui.js";
 
 nav("enroll.html");
+await requireLogin();      // không có key → form đăng nhập, phần dưới không chạy
 
 const $ = id => document.getElementById(id);
 let stream = null;

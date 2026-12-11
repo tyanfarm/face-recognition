@@ -1,9 +1,11 @@
 import * as api from "./api.js";
+import { requireLogin } from "./auth.js";
 import { openStream } from "./facestream.js";
 import { esc, fmt, nav } from "./ui.js";
 import { verdict } from "./verdict.js";
 
 nav("identify.html");
+await requireLogin();      // không có key → form đăng nhập, phần dưới không chạy
 
 const $ = id => document.getElementById(id);
 const MAX_RECENT = 20;

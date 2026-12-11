@@ -23,7 +23,9 @@
 <script type="module">
   import { getHealth } from "/js/api.js";
   import { nav, esc } from "/js/ui.js";
+  import { requireLogin } from "/js/auth.js";
   nav("index.html");
+  await requireLogin();
   const el = document.getElementById("health");
   getHealth()
     .then(h => { el.innerHTML = `Model: <b>${esc(h.model_version)}</b> · Provider: <b>${esc(h.provider)}</b> · Ngưỡng mặc định: <b>${h.threshold}</b>`; })

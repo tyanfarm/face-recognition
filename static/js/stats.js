@@ -1,7 +1,9 @@
 import * as api from "./api.js";
+import { requireLogin } from "./auth.js";
 import { esc, fmt, nav, pct } from "./ui.js";
 
 nav("stats.html");
+await requireLogin();      // không có key → form đăng nhập, phần dưới không chạy
 
 const $ = id => document.getElementById(id);
 const REASON = {

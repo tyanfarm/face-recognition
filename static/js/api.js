@@ -1,8 +1,11 @@
 // Hàm gọi API. Lỗi HTTP → ném Error có code, message, body.
-// Không gửi x-api-key: các trang demo dựa vào demo_mode (request cùng origin).
+// Mọi request gửi Authorization: Bearer <key> (key lấy khi admin đăng nhập, xem auth.js).
+// 401 → key hết hiệu lực: xoá key và tải lại trang để hiện form đăng nhập.
+import { authHeader, clearKey, getKey } from "./auth.js";
 
 async function request(method, url, { json, form } = {}) {
-  const opts = { method, headers: {} };
+  const key = getKey();
+  const opts = { method, headers: key ? authHeader(key) : {} };
   if (json !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(json); }
   if (form) opts.body = form;
   let res;
@@ -16,6 +19,10 @@ async function request(method, url, { json, form } = {}) {
   if (res.status === 204) return null;
   let body = null;
   try { body = await res.json(); } catch { body = null; }
+  if (res.status === 401 && key) {
+    clearKey();
+    location.reload();
+  }
   if (!res.ok) {
     const err = new Error(body?.message || `Lỗi server (${res.status})`);
     err.code = body?.code || `HTTP_${res.status}`;
