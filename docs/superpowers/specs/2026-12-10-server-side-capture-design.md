@@ -189,7 +189,7 @@ Ghi chú:
 3. **Bỏ mặt nền:** mặt có chiều rộng nhỏ hơn `background_ratio` (0.6) lần mặt lớn nhất thì bỏ qua.
    - Không còn mặt nào thì trả `NO_FACE`.
    - Còn từ hai mặt trở lên thì trả `MULTI`.
-4. **Vị trí và kích thước** (tính trên ảnh đã chuẩn hoá ở bước 1; ngưỡng pixel là pixel thật, không quy đổi):
+4. **Vị trí và kích thước** (tính trên ảnh đã chuẩn hoá ở bước 1; cách tính ngưỡng pixel xem ghi chú ngay sau danh sách):
    - Box chạm mép khung: `EDGE`.
    - Chiều rộng mặt dưới ngưỡng (enroll 80 px, search 40 px): `FAR`.
    - Riêng enroll:
@@ -214,7 +214,9 @@ Ghi chú:
    - Ngược lại thì frame là **OK**.
 8. **Kiểm tra liên tục vị trí:** trong pha thu, nếu box mặt chính có IoU < 0.3 so với box của frame OK trước đó, coi frame là không OK (khả năng đổi người hoặc mất dấu).
 
-Ngưỡng `min_face_px` ở bước 4 tính trên pixel thật của ảnh đã chuẩn hoá. Vì vậy ảnh gửi lên quá nhỏ tự bị chặn bằng `FAR`, kèm `detail` nêu kích thước frame, không cần một luật riêng cho ảnh nhỏ. Hệ quả: FE gửi 320×240 suốt cả lượt thì enroll (cần mặt ≥ 80 px) gần như không qua được, và dev thấy lý do trong `detail`.
+**Ngưỡng `min_face_px` ở bước 4:**
+- **Pha hướng dẫn (WAIT):** quy đổi theo tỉ lệ `cạnh dài của frame / collect_long_side` khi frame nhỏ hơn 640. Nhờ vậy FE làm theo gợi ý 320 không bị báo `FAR` oan, vì ở 320 mặt chỉ còn một nửa số pixel.
+- **Pha thu (COLLECT):** tính trên pixel thật, không quy đổi. Mặt đưa vào AdaFace phải thật sự đủ pixel. Vì vậy ảnh gửi lên quá nhỏ tự bị chặn bằng `FAR` kèm `detail` nêu kích thước frame, không cần luật riêng cho ảnh nhỏ. Ví dụ FE gửi 320×240 suốt cả lượt thì enroll (cần mặt ≥ 80 px) gần như không qua được pha thu, và dev thấy lý do trong `detail`.
 
 Bước 7 (AdaFace) chỉ chạy trong pha thu, để mỗi frame hướng dẫn chỉ tốn một lần SCRFD.
 
