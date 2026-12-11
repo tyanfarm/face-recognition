@@ -38,6 +38,48 @@ MESSAGES: dict[RejectCode, str] = {
 }
 
 
+class FrameCode(str, Enum):
+    """Mã hướng dẫn theo từng frame (spec §4.3)."""
+    NO_FACE = "NO_FACE"
+    MULTI = "MULTI"
+    EDGE = "EDGE"
+    FAR = "FAR"
+    NEAR = "NEAR"
+    MOVE_LEFT = "MOVE_LEFT"
+    MOVE_RIGHT = "MOVE_RIGHT"
+    MOVE_UP = "MOVE_UP"
+    MOVE_DOWN = "MOVE_DOWN"
+    POSE = "POSE"
+    DARK = "DARK"
+    BRIGHT = "BRIGHT"
+    BLUR = "BLUR"
+    LOW_QUALITY = "LOW_QUALITY"
+    INVALID_IMAGE = "INVALID_IMAGE"
+    FRAME_TOO_LARGE = "FRAME_TOO_LARGE"
+    OK = "OK"
+
+
+FRAME_MESSAGES: dict[FrameCode, str] = {
+    FrameCode.NO_FACE: "Không thấy khuôn mặt",
+    FrameCode.MULTI: "Chỉ để một người trong khung",
+    FrameCode.EDGE: "Khuôn mặt bị khuất mép khung",
+    FrameCode.FAR: "Đưa mặt lại gần hơn",
+    FrameCode.NEAR: "Lùi ra xa một chút",
+    FrameCode.MOVE_LEFT: "Dịch sang trái",
+    FrameCode.MOVE_RIGHT: "Dịch sang phải",
+    FrameCode.MOVE_UP: "Dịch lên trên",
+    FrameCode.MOVE_DOWN: "Dịch xuống dưới",
+    FrameCode.POSE: "Nhìn thẳng vào camera",
+    FrameCode.DARK: "Thiếu sáng, hãy ra chỗ sáng hơn",
+    FrameCode.BRIGHT: "Quá sáng",
+    FrameCode.BLUR: "Giữ yên",
+    FrameCode.LOW_QUALITY: "Ảnh chưa đủ rõ, giữ yên và nhìn thẳng",
+    FrameCode.INVALID_IMAGE: "Ảnh không hợp lệ",
+    FrameCode.FRAME_TOO_LARGE: "Ảnh không hợp lệ",
+    FrameCode.OK: "Giữ yên…",
+}
+
+
 @dataclass
 class FrameResult:
     index: int
