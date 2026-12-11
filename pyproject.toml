@@ -9,7 +9,7 @@ dependencies = [
     "python-multipart",
     "numpy<2.3",
     "opencv-python-headless",
-    "onnxruntime-gpu==1.23.*",
+    "onnxruntime-gpu[cuda,cudnn]==1.23.*",
     "tomli",
     "python-dotenv>=1.2.4",
 ]

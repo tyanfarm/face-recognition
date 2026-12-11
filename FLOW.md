@@ -13,9 +13,10 @@ phần hướng dẫn chạy trên server: [docs/superpowers/specs/2026-12-10-se
 
 Cần có: Python 3.10, [uv](https://docs.astral.sh/uv/), Node 18 trở lên (để chạy test JS và `npm pack`), curl.
 GPU NVIDIA là tuỳ chọn. Nếu không có GPU, onnxruntime tự chuyển sang CPU.
+CUDA 12 và cuDNN 9 được cài qua pip (`onnxruntime-gpu[cuda,cudnn]`) vào `.venv` và nạp bằng `ort.preload_dlls()`, nên máy chỉ cần driver NVIDIA, không cần cài CUDA/cuDNN hệ thống.
 
 ```bash
-uv sync --group dev                                     # thư viện chạy + test
+uv sync --group dev                                     # tự tạo .venv; thư viện chạy + test
 bash scripts/fetch_models.sh                            # models/det_10g.onnx + tests/assets/t1.jpg
 uv run --group export python scripts/export_adaface.py  # export AdaFace → models/adaface_ir101_wf12m.onnx (~260 MB)
 bash scripts/fetch_vendor.sh                            # Chart.js → static/vendor/
@@ -105,6 +106,41 @@ DB tạo bởi bản cũ (bảng `persons`, id số) được tự chuyển khi 
 Lưu ý:
 - Đăng ký lại một người sẽ thay template của họ. Các lần quét dùng template cũ được đánh dấu "template cũ" và bị loại khỏi thống kê.
 - Xoá một người thì mọi lần quét của người đó bị loại khỏi thống kê.
+
+## Deploy bằng systemd
+
+Tạo `/etc/systemd/system/face-recognition.service` (giả định repo ở `/home/ubuntu/face-recognition`, chạy HTTP port 8000; sửa đường dẫn/port cho đúng):
+
+```ini
+[Unit]
+Description=Face Recognition API Service
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/face-recognition
+Environment="PATH=/home/ubuntu/face-recognition/.venv/bin:/usr/bin:/bin"
+ExecStart=/home/ubuntu/face-recognition/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=face-recognition
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now face-recognition
+journalctl -u face-recognition -f
+curl http://localhost:8000/api/health   # phải thấy CUDAExecutionProvider
+```
+
+Service gọi thẳng `.venv/bin/uvicorn` (không qua `uv run`), nên sau `git pull` cần chạy `uv sync` rồi `sudo systemctl restart face-recognition`.
+Chạy HTTP thì trình duyệt ở máy khác không mở được camera; cần proxy HTTPS phía trước (và đổi `--host` thành `127.0.0.1`) hoặc thêm `--ssl-keyfile/--ssl-certfile`.
 
 ## Cấu trúc
 
