@@ -15,9 +15,20 @@
 ## Global Constraints
 
 - **Auth:** every route except static files and `/api/health` requires `x-api-key`. Keys come from `api_keys` in config, or from env `FACE_API_KEYS` (comma-separated), which overrides config when set. No real key is ever committed.
-  - Errors: HTTP `401 UNAUTHORIZED`; WS close `4401`.
+  - Errors: HTTP `401 UNAUTHORIZED`. The WS gets the same HTTP 401 at the handshake, with no socket opened (spec §4.1).
 - **`demo_mode` (default `false`):** a request without a key is allowed only when it is same-origin, meaning the `Origin` header is absent or its host:port equals the request `Host`.
-- **`user_id`:** the existing `USER_ID_RE`. An integer is stored as a string.
+- **Field checks are presence only** (spec §3.1).
+  - A missing or empty required field → `422 INVALID_REQUEST` with `detail: "missing <field>"`.
+  - Required: WS `mode` (+ `user_id` when enroll); `POST /faces` `user_id` + `images`; `POST /faces/search` `images`.
+  - Unknown fields and fields that don't apply to the mode are ignored.
+  - Values are read leniently and never rejected:
+    - `mode`: `enroll` (case-insensitive), anything else → search;
+    - `user_id`: any non-empty string;
+    - `name`: trimmed, cut to 100 chars, empty → `user_id`;
+    - `overwrite` / `hints`: `true|1|yes` → true;
+    - `top_k`: int clamped to 1–20, unparseable → 5.
+  - `user_id` is never used in a file path. Enrollment images go to `enroll/<sha256(user_id)[:16]>/`.
+  - `USER_ID_RE`, `parse_user_id`, `INVALID_USER_ID` and `INVALID_NAME` are removed.
 - **Frame limits (WS):**
 
   | Setting | Value |
@@ -36,10 +47,14 @@
   |---|---|---|
   | Connection lifetime | 60 s | `TIMEOUT` / `4408` |
   | Idle (no frame received) | 10 s | `IDLE` / `4408` |
-  | Connections per key | 20 | `4429` |
-  | Bad parameters | — | `4400` |
-  | `FACE_EXISTS` | — | `4409` |
-  | Normal result | — | `1000` |
+  | Connections per key | 20 | HTTP `429` at the handshake |
+  | Missing required field | — | HTTP `422 INVALID_REQUEST` at the handshake |
+  | `FACE_EXISTS` at connect | — | HTTP `409` at the handshake |
+  | `FACE_EXISTS` race at save | — | `error`, close `4409` |
+  | `max_bad_frames` reached | — | `error`, close `4400` |
+  | Normal result | — | close `1000` |
+
+  Handshake rejections use `WebSocket.send_denial_response(JSONResponse(...))`, the ASGI `websocket.http.response` extension. Starlette 1.7 and every uvicorn 0.54 WS backend support it, and `TestClient` raises `WebSocketDenialResponse` for it. Close codes are used only after `accept()`.
 
 - **State machine:**
 
@@ -96,7 +111,8 @@
 2. **Portrait frames (480×640).** The oval radius is computed in pixels (`ry = rx·aspect`). Normalization must keep orientation. Pinned in Tasks 2 and 4.
 3. **Client disconnect or slow client.** The WS handler must release its slot in the per-key connection counter on every exit path: result, error, timeout, or the client dropping mid-processing. Pinned in Task 8.
 4. **`FACE_EXISTS` race.** It is checked at connect time and again at save time, so two `overwrite=false` enrolls for the same `user_id` cannot both succeed. Pinned in Task 7.
-5. **`user_ids` filter.** Ids that are not enrolled are ignored. An all-unknown filter gives `no_match` with empty `results`. The logged attempt still holds every user's score. Pinned in Task 7.
+5. **Odd `user_id` values.** With no format check, ids containing `/`, `..`, spaces or unicode must round-trip through enroll, `GET /faces` and `DELETE /faces/{user_id}`, and must never escape `images_root`. Pinned in Task 7.
+6. **`user_ids` filter.** Ids that are not enrolled are ignored. An all-unknown filter gives `no_match` with empty `results`. The logged attempt still holds every user's score. Pinned in Task 7.
 
 ---
 
@@ -653,14 +669,22 @@ git commit -m "feat(stream): WAIT/COLLECT state machine with consistency and IoU
 ### Task 7: `FaceService`, auth, and the REST routes `/faces*`
 
 **Files:**
-- Create: `app/faces.py`, `app/auth.py`
+- Create: `app/faces.py`, `app/auth.py`, `app/params.py`
 - Modify: `app/api.py`, `app/pipeline/types.py` (`RejectCode` changes), `static/js/stats.js` (labels for the new reasons)
-- Test: `tests/test_api.py` (rewrite its helpers; keep the attempts and stats tests), `tests/test_auth.py`
+- Test: `tests/test_api.py` (rewrite its helpers; keep the attempts and stats tests), `tests/test_auth.py`, `tests/test_params.py`
 
 **Interfaces:**
 - Consumes: `evaluate_upload`, `Collected` (Task 5), `Repo`, `score_all`.
 - Produces:
-  - `RejectCode` changes: add `FACE_EXISTS, UNAUTHORIZED, INVALID_REQUEST, TIMEOUT, IDLE, TOO_MANY_CONNECTIONS, FRAME_TOO_LARGE`, with the messages in Global Constraints. Remove `USER_ID_TAKEN`, `MULTIPLE_FACES`, `FACE_TOO_SMALL`.
+  - `RejectCode` changes: add `FACE_EXISTS, UNAUTHORIZED, INVALID_REQUEST, TIMEOUT, IDLE, TOO_MANY_CONNECTIONS, FRAME_TOO_LARGE`, with the messages in Global Constraints. Remove `USER_ID_TAKEN`, `INVALID_USER_ID`, `INVALID_NAME`, `MULTIPLE_FACES`, `FACE_TOO_SMALL`.
+  - `app/params.py`, the lenient readers shared by REST and WS (Task 8):
+    - `read_mode(v: str | None) -> Literal["enroll", "search"] | None`: `None`/empty → `None` (missing);
+    - `read_bool(v) -> bool`;
+    - `read_top_k(v) -> int`;
+    - `read_name(v, user_id) -> str`;
+    - `present(v) -> bool`: not `None` and not an empty/whitespace string;
+    - `missing(field: str) -> JSONResponse`: 422 with `{code: "INVALID_REQUEST", message, detail: "missing <field>"}`.
+  - The FastAPI `RequestValidationError` handler keeps returning 422 `INVALID_REQUEST`. Routes declare every form field as optional and check presence themselves, so FastAPI never rejects a request on a value.
   - `auth.principal(s: Settings, key: str | None, origin: str | None, host: str | None) -> str | None`.
     - A valid key gives `"key:" + sha256(key)[:8]`.
     - Demo access gives `"demo"`.
@@ -671,7 +695,7 @@ git commit -m "feat(stream): WAIT/COLLECT state machine with consistency and IoU
     - `enroll(user_id, name, overwrite, c: Collected, saves: list[tuple[bytes, bool, str | None, float | None, float | None]]) -> dict`.
       - Re-checks the conflict inside the call and raises `FaceExists` if there is one.
       - Creates the user if missing, with `name or user_id`. The name is ignored for an existing user.
-      - Saves the template and every `saves` entry: `(jpeg, accepted, reason, norm, det_score)` under `enroll/{user_id}/{batch}_{i}.jpg` via `add_enroll_frame`.
+      - Saves the template and every `saves` entry: `(jpeg, accepted, reason, norm, det_score)` under `enroll/{sha256(user_id)[:16]}/{batch}_{i}.jpg` via `add_enroll_frame`.
       - Returns the §6 enroll result without `type`.
     - `search(c: Collected, best_jpeg: bytes, top_k: int, user_ids: list[str] | None) -> dict`.
       - Scores against all current templates and logs an unlabeled `scored` attempt with **all** scores. It also stores the template snapshot and image, exactly as `/api/identify` did.
@@ -682,14 +706,14 @@ git commit -m "feat(stream): WAIT/COLLECT state machine with consistency and IoU
     - `list_faces() -> list[dict]`: users with a current template, as `{user_id, name, created_at, template_id}`.
     - `delete(user_id) -> bool`.
   - REST routes, all behind `require_key`:
-    - `POST /faces`, form fields `user_id`, `name?`, `overwrite?` (`"true"`/`"false"`), `images[]`:
+    - `POST /faces`, form fields `user_id` (required), `name?`, `overwrite?`, `images[]` (required, ≥ 1 file), read with `app/params.py`:
       - `200` enroll result;
       - `409 FACE_EXISTS`;
-      - `422 INVALID_USER_ID | INVALID_NAME | TOO_MANY_IMAGES | NOT_ENOUGH_GOOD_FRAMES`. The last one has body `{status: "failed", code, main_reason, message, frames}`, with `message = "Không đủ ảnh tốt, vui lòng quét lại (<main_reason message>)"`.
+      - `422 INVALID_REQUEST` (missing field), `TOO_MANY_IMAGES` or `NOT_ENOUGH_GOOD_FRAMES`. The last one has body `{status: "failed", code, main_reason, message, frames}`, with `message = "Không đủ ảnh tốt, vui lòng quét lại (<main_reason message>)"`.
       - Enroll saves every uploaded frame (`accepted` = `OK`) — same as before.
-    - `POST /faces/search`, form fields `top_k?` (1–20, default 5), `user_ids[]?`, `images[]`: `200` search result, or `422` as above. A failure logs a rejected attempt.
+    - `POST /faces/search`, form fields `top_k?` (lenient), `user_ids[]?`, `images[]` (required): `200` search result, or `422` as above. A failure logs a rejected attempt.
     - `GET /faces`: `list_faces()`.
-    - `DELETE /faces/{user_id}`: `204`, or `404 USER_NOT_FOUND`.
+    - `DELETE /faces/{user_id:path}`: `204`, or `404 USER_NOT_FOUND`. The `:path` converter lets ids containing `/` through.
   - Also behind `require_key`: `/api/attempts*`, `/api/stats`, `/api/images/…`. Not behind it: `/api/health` and static files.
   - Remove: `/api/users*` and `/api/identify`.
   - `create_app(settings, pipeline=None, repo=None)` keeps its signature and stores `app.state.faces = FaceService(...)`.
@@ -756,16 +780,37 @@ def test_list_delete_and_old_routes_gone(client, fake):
     assert client.post("/api/identify").status_code in (404, 405)
     assert client.get("/api/users").status_code in (404, 405)
 
-def test_enroll_validation(client):
-    assert enroll_req(client, "bad id").json()["code"] == "INVALID_USER_ID"
+def test_missing_fields_only(client):
+    r = client.post("/faces", files=jpegs(3))
+    assert r.status_code == 422 and r.json()["code"] == "INVALID_REQUEST" and r.json()["detail"] == "missing user_id"
+    assert client.post("/faces", data={"user_id": "  "}, files=jpegs(3)).json()["detail"] == "missing user_id"
+    assert client.post("/faces", data={"user_id": "u"}).json()["detail"] == "missing images"
+    assert client.post("/faces/search").json()["detail"] == "missing images"
     assert client.post("/faces", data={"user_id": "u"}, files=jpegs(9)).json()["code"] == "TOO_MANY_IMAGES"
+
+def test_values_are_lenient_and_extras_ignored(client, fake):
+    r = enroll_req(client, "u2", overwrite="maybe", extra={"foo": "bar", "top_k": "x"})
+    assert r.status_code == 200                                   # overwrite=maybe → false; foo/top_k ignored
+    r = client.post("/faces/search", data={"top_k": "abc", "mode": "x"}, files=jpegs(3))
+    assert r.status_code == 200 and len(r.json()["results"]) <= 5
+
+@pytest.mark.parametrize("uid", ["a b", "../../etc", "x/y", "Nguyễn Văn A", "9" * 200])
+def test_odd_user_ids_round_trip_and_stay_inside_images_root(client, fake, settings, uid):
+    assert enroll_req(client, uid).status_code == 200
+    assert uid in [f["user_id"] for f in client.get("/faces").json()]
+    root = (settings.data_dir / "images").resolve()
+    assert all(p.resolve().is_relative_to(root) for p in root.rglob("*"))
+    assert client.delete(f"/faces/{quote(uid, safe='')}").status_code == 204
+    assert uid not in [f["user_id"] for f in client.get("/faces").json()]
 ```
+
+  `enroll_req(client, uid, name=None, overwrite=None, extra=None)` posts 3 `noise_jpeg()` with those form fields. Add `tests/test_params.py` for the lenient readers: `read_mode("Enroll") == "enroll"`, `read_mode("serach") == "search"`, `read_mode("") is None`, `read_top_k("abc") == 5`, `read_top_k("50") == 20`, `read_top_k("0") == 1`, `read_bool("YES") is True`, `read_bool("maybe") is False`, `read_name("  ", "u") == "u"`, `len(read_name("x" * 300, "u")) == 100`.
 
   In `tests/test_auth.py`, unit-test `principal()`: a valid key, an invalid key, demo with no origin, demo with the same origin, demo with a cross origin, and demo when `demo_mode` is off.
 
 - [ ] **Step 2: Run the tests and see them fail**
 
-Run: `uv run pytest tests/test_api.py tests/test_auth.py -q`
+Run: `uv run pytest tests/test_api.py tests/test_auth.py tests/test_params.py -q`
 Expected: FAIL (404 on `/faces`, `ModuleNotFoundError: app.auth`).
 
 - [ ] **Step 3: Implement `auth.py`, `faces.py` and the `api.py` routes**
@@ -794,15 +839,16 @@ git commit -m "feat(api): /faces REST endpoints, x-api-key auth, FaceService; dr
 - Test: `tests/test_ws.py`
 
 **Interfaces:**
-- Consumes: `principal` (Task 7), `FaceService` (Task 7), `StreamSession`/`FrameEval` (Task 6), `read_frame` (Task 2), `assess` (Task 4), `pipeline.detect`/`embed` (Task 5).
+- Consumes: `principal`, `app/params.py` readers (Task 7), `FaceService` (Task 7), `StreamSession`/`FrameEval` (Task 6), `read_frame` (Task 2), `assess` (Task 4), `pipeline.detect`/`embed` (Task 5).
 - Produces: `register_stream(app, s, pipeline, faces: FaceService) -> None`, which adds `WS /faces/stream`. Behaviour:
-  1. **Accept, then auth.** Call `principal(s, headers["x-api-key"], headers.get("origin"), headers["host"])`. `None` → send `error UNAUTHORIZED` and close `4401`.
-  2. **Connection limit.** A per-principal counter in `app.state`: at or above `max_connections_per_key` → `error TOO_MANY_CONNECTIONS`, close `4429`. The slot is released in `finally`.
-  3. **Parameters.** Parse `mode`, `user_id`, `name`, `overwrite`, `top_k`, `user_ids` (repeated) and `hints` from the query.
-     - Invalid → `error INVALID_REQUEST | INVALID_USER_ID | INVALID_NAME`, close `4400`.
-     - `faces.enroll_conflict` → `error FACE_EXISTS`, close `4409`.
-  4. **Ready.** Send `session.ready()`.
-  5. **Frame loop.**
+  1. **Handshake checks, before `accept()`.** On failure, call `ws.send_denial_response(JSONResponse({code, message, detail?}, status))` and return. No socket is opened. In order:
+     - `principal(s, headers.get("x-api-key"), headers.get("origin"), headers.get("host"))` is `None` → `401 UNAUTHORIZED`;
+     - the per-principal counter in `app.state.ws_slots` ≥ `max_connections_per_key` → `429 TOO_MANY_CONNECTIONS`;
+     - read the query with `app/params.py`: `mode` missing → `422 INVALID_REQUEST`, detail `"missing mode"`; enroll without `user_id` → `"missing user_id"`. `name`, `overwrite`, `top_k`, `user_ids` (repeated) and `hints` are read leniently;
+     - `faces.enroll_conflict(user_id, overwrite)` → `409 FACE_EXISTS`.
+  2. **Take a slot, then `accept()`.** The slot is released in `finally`, on every exit path.
+  3. **Ready.** Send `session.ready()`.
+  4. **Frame loop.**
      - A reader task keeps only the **latest** binary frame in a one-slot buffer. Text messages are ignored.
      - The processor waits up to `stream_idle_s` for a frame (`IDLE`, close `4408` on expiry), and checks the deadline `stream_timeout_s` from accept. On expiry it sends `error TIMEOUT` with `main_reason` and closes `4408`; in search mode it also calls `faces.log_rejected_search(...)`.
      - Per frame, in the threadpool:
@@ -811,12 +857,12 @@ git commit -m "feat(api): /faces REST endpoints, x-api-key auth, FaceService; dr
        - In collect, when the code is `OK`: `embed`. `norm < min_norm` → `LOW_QUALITY`.
        - The aspect `detail` from `read_frame` is copied to the `guide` when `assess` has no detail of its own.
        - `session.on_frame` → send its messages.
-  6. **Done.** Send `{"type": "processing"}`, then run the business step in the threadpool:
+  5. **Done.** Send `{"type": "processing"}`, then run the business step in the threadpool:
      - `Collected` via `combine(...)` over `session.done`;
      - `faces.enroll(...)` (saves the used frames, `accepted = True`) or `faces.search(...)` (with the best frame's JPEG);
      - send `{"type": "result", **result}` and close `1000`.
      - A `FaceExists` raised from `enroll` → `error FACE_EXISTS`, close `4409`.
-  7. **Client disconnect.** At any point it ends quietly: no log, and the slot is released.
+  6. **Client disconnect.** At any point it ends quietly: no log, and the slot is released.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -849,16 +895,31 @@ def test_enroll_ready_has_target_and_hints_opt_in(client):
         m = ws.receive_json()
         assert m["target"]["cy"] == 0.45 and m["resolution"] == {"long_side": 320, "quality": 0.6}
 
-def test_rejections_close_codes(client, fake):
-    for q, key, code in [("mode=search", "bad", 4401), ("mode=nope", "k", 4400),
-                         ("mode=enroll&user_id=bad id", "k", 4400)]:
-        with connect(client, q, key) as ws:
-            assert ws.receive_json()["type"] == "error"
-            with pytest.raises(WebSocketDisconnect) as e: ws.receive_json()
-            assert e.value.code == code
+def denied(c, q, key="k") -> WebSocketDenialResponse:
+    with pytest.raises(WebSocketDenialResponse) as e:
+        with connect(c, q, key): pass
+    return e.value
+
+def test_handshake_rejections_are_http(client, fake):
+    r = denied(client, "mode=search", key="bad")
+    assert r.status_code == 401 and r.json()["code"] == "UNAUTHORIZED"
+    r = denied(client, "top_k=5")
+    assert r.status_code == 422 and r.json()["detail"] == "missing mode"
+    r = denied(client, "mode=enroll")
+    assert r.status_code == 422 and r.json()["detail"] == "missing user_id"
     enrolled(client, fake, "a", unit(0))
-    with connect(client, "mode=enroll&user_id=a") as ws:
-        assert ws.receive_json()["code"] == "FACE_EXISTS"
+    r = denied(client, "mode=enroll&user_id=a")
+    assert r.status_code == 409 and r.json()["code"] == "FACE_EXISTS"
+
+def test_lenient_query_values_connect(client):
+    for q in ["mode=serach&top_k=abc&foo=1", "mode=enroll&user_id=a b&overwrite=maybe&hints=nope"]:
+        with connect(client, q) as ws:
+            assert ws.receive_json()["type"] == "ready"
+
+def test_connection_limit_is_http_429(client_limit_1):        # max_connections_per_key=1
+    with connect(client_limit_1) as ws:
+        ws.receive_json()
+        assert denied(client_limit_1, "mode=search").status_code == 429
 
 def test_too_large_frames_close_after_five(client):
     with connect(client) as ws:
@@ -868,7 +929,7 @@ def test_too_large_frames_close_after_five(client):
         assert m["type"] == "error" and m["code"] == "FRAME_TOO_LARGE"
 
 def test_connection_slots_released_on_disconnect(client, app):
-    for _ in range(25):                           # limit is 20: leaking slots would fail here
+    for _ in range(25):                           # limit is 20: leaking slots would give a 429 here
         with connect(client) as ws:
             ws.receive_json()
     assert all(v == 0 for v in app.state.ws_slots.values())
@@ -891,7 +952,7 @@ Also assert, in the happy-path test, that the `result` message's keys match spec
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `uv run pytest tests/test_ws.py -q`
-Expected: FAIL (the WS route is not found; `WebSocketDisconnect` on connect).
+Expected: FAIL (the WS route is not found; `WebSocketDisconnect` or `WebSocketDenialResponse` 404 on connect).
 
 - [ ] **Step 3: Implement `ws.py` and register it in `create_app`**
 
@@ -978,7 +1039,7 @@ git commit -m "chore: calibrate SCRFD-based pose/oval/sharpness thresholds on co
     - draws the oval from `ready.target` (enroll), or the mirrored `box` (search, green when `OK`, red otherwise);
     - shows `message` in `hintEl`.
 - Pages:
-  - **`enroll.html`:** a form with `user_id` (pattern as today), an optional `name` and an `overwrite` checkbox. "Bắt đầu" opens `mode=enroll`. The users table comes from `GET /faces`, with a delete button calling `DELETE /faces/{id}`.
+  - **`enroll.html`:** a form with `user_id` (required, no pattern), an optional `name` and an `overwrite` checkbox. "Bắt đầu" opens `mode=enroll`. The users table comes from `GET /faces`, with a delete button calling `DELETE /faces/{id}`.
   - **`identify.html`:** "Bắt đầu" opens `mode=search&top_k=5`. On `result`, render `results` with the existing `verdict()` and threshold slider. "Quét lại" opens a new connection.
   - **`api.js`:** drop `createUser`, `enroll`, `identify`; add `getFaces()` and `deleteFace(id)`. HTTP calls send no key and rely on `demo_mode`.
 - `fetch_vendor.sh`: download only Chart.js.
