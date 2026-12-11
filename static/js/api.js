@@ -1,4 +1,5 @@
 // Hàm gọi API. Lỗi HTTP → ném Error có code, message, body.
+// Không gửi x-api-key: các trang demo dựa vào demo_mode (request cùng origin).
 
 async function request(method, url, { json, form } = {}) {
   const opts = { method, headers: {} };
@@ -25,19 +26,9 @@ async function request(method, url, { json, form } = {}) {
   return body;
 }
 
-function imagesForm(blobs) {
-  const fd = new FormData();
-  blobs.forEach((b, i) => fd.append("images", b, `frame_${i}.jpg`));
-  return fd;
-}
-
 export const getHealth = () => request("GET", "/api/health");
-export const getUsers = () => request("GET", "/api/users");
-export const createUser = (userId, name) =>
-  request("POST", "/api/users", { json: name ? { user_id: userId, name } : { user_id: userId } });
-export const deleteUser = id => request("DELETE", `/api/users/${encodeURIComponent(id)}`);
-export const enroll = (id, blobs) => request("POST", `/api/users/${encodeURIComponent(id)}/enroll`, { form: imagesForm(blobs) });
-export const identify = blobs => request("POST", "/api/identify", { form: imagesForm(blobs) });
+export const getFaces = () => request("GET", "/faces");
+export const deleteFace = id => request("DELETE", `/faces/${encodeURIComponent(id)}`);
 export const getAttempts = () => request("GET", "/api/attempts");
 export const patchAttempt = (id, patch) => request("PATCH", `/api/attempts/${id}`, { json: patch });
 export function getStats(targetFar, threshold) {

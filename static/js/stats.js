@@ -125,7 +125,7 @@ async function load() {
   const thr = Number($("thr").value);
   try {
     const [s, attempts, users] = await Promise.all([
-      api.getStats(Number($("far").value), thr), api.getAttempts(), api.getUsers()]);
+      api.getStats(Number($("far").value), thr), api.getAttempts(), api.getFaces()]);
     names = Object.fromEntries(users.map(p => [p.user_id, p.name]));
     renderTiles(s, thr);
     renderWarnings(s);
