@@ -145,7 +145,7 @@ def test_enroll_failure_returns_frames(client, fake):
     j = r.json()
     assert r.status_code == 422 and j["code"] == "NOT_ENOUGH_GOOD_FRAMES" and j["status"] == "failed"
     assert j["main_reason"] == "NO_FACE" and len(j["frames"]) == 3
-    assert j["message"] == "Không đủ ảnh tốt, vui lòng quét lại (Không thấy khuôn mặt)"
+    assert j["message"] == "Not enough good images, please scan again (main reason: NO_FACE)"
     assert client.get("/faces").json() == []
 
 

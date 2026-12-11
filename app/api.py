@@ -16,7 +16,7 @@ from .matcher import ScoreEntry
 from .metrics import AttemptForStats, compute_stats
 from .params import missing, present, read_bool, read_name, read_top_k
 from .pipeline.batch import UploadEval, evaluate_upload
-from .pipeline.types import FRAME_MESSAGES, MESSAGES, FrameCode, RejectCode
+from .pipeline.types import MESSAGES, FrameCode, RejectCode
 from .stream.ws import register_stream
 
 
@@ -28,7 +28,7 @@ def not_enough(ev: UploadEval) -> JSONResponse:
     reason = ev.main_reason or FrameCode.NO_FACE
     code = RejectCode.NOT_ENOUGH_GOOD_FRAMES
     return JSONResponse({"status": "failed", "code": code.value, "main_reason": reason.value,
-                         "message": f"{MESSAGES[code]} ({FRAME_MESSAGES[reason]})",
+                         "message": f"{MESSAGES[code]} (main reason: {reason.value})",
                          "frames": [f.to_public() for f in ev.frames]}, status_code=422)
 
 
@@ -57,7 +57,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):
-        return JSONResponse({"code": "INVALID_REQUEST", "message": "Yêu cầu không hợp lệ",
+        return JSONResponse({"code": "INVALID_REQUEST", "message": MESSAGES[RejectCode.INVALID_REQUEST],
                              "detail": exc.errors()}, status_code=422)
 
     # ---------- helpers ----------
@@ -178,7 +178,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
     def patch_attempt(attempt_id: int, body: dict = Body(...)):
         a = repo.get_attempt(attempt_id)
         if a is None:
-            return JSONResponse({"code": "NOT_FOUND", "message": "Không tìm thấy lần quét"}, status_code=404)
+            return JSONResponse({"code": "NOT_FOUND", "message": "Attempt not found"}, status_code=404)
         kw = {}
         if "true_user_id" in body:
             pid = body["true_user_id"]
@@ -206,7 +206,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
     def image(path: str):
         p = (images_root / path).resolve()
         if not p.is_relative_to(images_root) or not p.is_file():
-            return JSONResponse({"code": "NOT_FOUND", "message": "Không tìm thấy ảnh"}, status_code=404)
+            return JSONResponse({"code": "NOT_FOUND", "message": "Image not found"}, status_code=404)
         return FileResponse(p)
 
     register_stream(app, settings, pipeline, faces)

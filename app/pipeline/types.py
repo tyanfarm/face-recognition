@@ -24,22 +24,22 @@ class RejectCode(str, Enum):
 
 
 MESSAGES: dict[RejectCode, str] = {
-    RejectCode.INVALID_IMAGE: "Ảnh không hợp lệ",
-    RejectCode.NO_FACE: "Không thấy rõ khuôn mặt",
-    RejectCode.LOW_QUALITY: "Ảnh chất lượng thấp (mờ/tối/nghiêng)",
-    RejectCode.NOT_ENOUGH_GOOD_FRAMES: "Không đủ ảnh tốt, vui lòng quét lại",
-    RejectCode.USER_NOT_FOUND: "Không tìm thấy người dùng này",
-    RejectCode.INVALID_LABEL: "Nhãn không hợp lệ",
-    RejectCode.TOO_MANY_IMAGES: "Quá nhiều ảnh",
-    RejectCode.FACE_EXISTS: "Người dùng này đã có khuôn mặt",
-    RejectCode.UNAUTHORIZED: "Thiếu hoặc sai API key (Authorization: Bearer)",
-    RejectCode.INVALID_REQUEST: "Yêu cầu không hợp lệ",
-    RejectCode.TIMEOUT: "Không lấy được ảnh đạt chuẩn, vui lòng thử lại",
-    RejectCode.IDLE: "Không nhận được ảnh từ camera",
-    RejectCode.TOO_MANY_CONNECTIONS: "Quá nhiều kết nối đồng thời",
-    RejectCode.FRAME_TOO_LARGE: "Ảnh quá lớn",
-    RejectCode.INVALID_LOGIN: "Sai tên đăng nhập hoặc mật khẩu",
-    RejectCode.LOGIN_DISABLED: "Chưa cấu hình tài khoản admin hoặc API key trên server",
+    RejectCode.INVALID_IMAGE: "Invalid image",
+    RejectCode.NO_FACE: "No clear face found",
+    RejectCode.LOW_QUALITY: "Low quality image (blurry, dark or tilted)",
+    RejectCode.NOT_ENOUGH_GOOD_FRAMES: "Not enough good images, please scan again",
+    RejectCode.USER_NOT_FOUND: "User not found",
+    RejectCode.INVALID_LABEL: "Invalid label",
+    RejectCode.TOO_MANY_IMAGES: "Too many images",
+    RejectCode.FACE_EXISTS: "This user already has a face enrolled",
+    RejectCode.UNAUTHORIZED: "Missing or invalid API key (Authorization: Bearer)",
+    RejectCode.INVALID_REQUEST: "Invalid request",
+    RejectCode.TIMEOUT: "Could not capture a good enough image, please try again",
+    RejectCode.IDLE: "No images received from the camera",
+    RejectCode.TOO_MANY_CONNECTIONS: "Too many concurrent connections",
+    RejectCode.FRAME_TOO_LARGE: "Image too large",
+    RejectCode.INVALID_LOGIN: "Wrong username or password",
+    RejectCode.LOGIN_DISABLED: "Admin account or API key is not configured on the server",
 }
 
 
