@@ -40,16 +40,14 @@ class FaceService:
     def _names(self) -> dict[str, str]:
         return {u["user_id"]: u["name"] for u in self.repo.list_users(self.mv)}
 
-    def _has_template(self, user_id: str) -> bool:
-        return user_id in self.repo.current_templates(self.mv)
-
     @staticmethod
     def _quality(c: Collected) -> dict:
         return {"frames_used": len(c.used), "norm": round(float(c.norm), 2)}
 
     # ---- enroll
     def enroll_conflict(self, user_id: str, overwrite: bool) -> RejectCode | None:
-        if not overwrite and self._has_template(user_id):
+        # a user row is created only by a successful enroll (with its template), so user_id is enough
+        if not overwrite and self.repo.get_user(user_id) is not None:
             return RejectCode.FACE_EXISTS
         return None
 

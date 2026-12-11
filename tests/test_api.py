@@ -353,3 +353,12 @@ def test_enroll_saves_normalized_frames_under_hashed_dir(client, fake, settings)
     enrolled(client, fake, "user_123@corp.vn", unit(0))
     files = list((settings.data_dir / "images" / "enroll").rglob("*.jpg"))
     assert len(files) == 3 and all("user_123" not in str(p) for p in files)
+
+
+def test_enroll_conflict_is_a_user_id_lookup(client, fake, monkeypatch):
+    enrolled(client, fake, "a", unit(0))
+    faces = client.app.state.faces
+    monkeypatch.setattr(faces.repo, "current_templates", lambda *a: pytest.fail("loaded template vectors"))
+    assert faces.enroll_conflict("a", overwrite=False) is not None
+    assert faces.enroll_conflict("b", overwrite=False) is None
+    assert faces.enroll_conflict("a", overwrite=True) is None
