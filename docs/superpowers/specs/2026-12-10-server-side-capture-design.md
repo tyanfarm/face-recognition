@@ -130,7 +130,7 @@ Dữ liệu thật hiện có trong `data/images/` (93 ảnh): 85 ảnh 640×480
 
 | `type` | Khi nào | Ví dụ |
 |---|---|---|
-| `ready` | ngay sau khi kết nối hợp lệ | `{"type":"ready","mode":"search"}` |
+| `ready` | ngay sau khi kết nối hợp lệ | search: `{"type":"ready","mode":"search"}`<br>enroll: `{"type":"ready","mode":"enroll","target":{"cx":0.5,"cy":0.45,"w":0.45,"aspect":1.3}}` |
 | `guide` | sau mỗi frame đã xử lý | `{"type":"guide","state":"wait","code":"FAR","message":"Đưa mặt lại gần hơn","box":[0.41,0.30,0.55,0.52]}` |
 | `collect` | đủ ổn định, bắt đầu thu | `{"type":"collect"}` |
 | `guide` | trong lúc thu | `{"type":"guide","state":"collect","code":"OK","message":"Giữ yên…","progress":0.6}` |
@@ -141,6 +141,7 @@ Dữ liệu thật hiện có trong `data/images/` (93 ảnh): 85 ảnh 640×480
 
 Ghi chú:
 - `box` là toạ độ chuẩn hoá 0–1 của mặt chính trên ảnh gốc, chỉ để FE vẽ khung nếu muốn. Mặt chính là mặt lớn nhất. Nếu FE hiển thị video kiểu gương thì phải lật trục x của `box`.
+- `target` (chỉ enroll) là vùng oval người dùng phải đặt mặt vào, xem mục 4.4. Server chấm vị trí và kích thước mặt theo đúng vùng này.
 - `progress` trong pha thu chạy từ 0 đến 1, là số frame tốt hiện có chia cho số frame cần.
 - `message` là tiếng Việt, FE hiển thị nguyên văn.
 - Khi `hints=true`, `ready` và `collect` có thêm `resolution`:
@@ -162,7 +163,10 @@ Ghi chú:
 | `EDGE` | Khuôn mặt bị khuất mép khung |
 | `FAR` | Đưa mặt lại gần hơn |
 | `NEAR` | Lùi ra xa một chút (chỉ enroll) |
-| `OFF_CENTER` | Đưa mặt vào giữa khung (chỉ enroll) |
+| `MOVE_LEFT` | Dịch sang trái (chỉ enroll) |
+| `MOVE_RIGHT` | Dịch sang phải (chỉ enroll) |
+| `MOVE_UP` | Dịch lên trên (chỉ enroll) |
+| `MOVE_DOWN` | Dịch xuống dưới (chỉ enroll) |
 | `POSE` | Nhìn thẳng vào camera |
 | `DARK` | Thiếu sáng, hãy ra chỗ sáng hơn |
 | `BRIGHT` | Quá sáng |
@@ -172,7 +176,39 @@ Ghi chú:
 | `FRAME_TOO_LARGE` | Ảnh không hợp lệ (dev xem `detail`) |
 | `OK` | Giữ yên… |
 
-### 4.4 Thời gian và giới hạn
+### 4.4 Khung oval hướng dẫn khi enroll
+
+Server sở hữu định nghĩa oval. FE chỉ vẽ theo `target` nhận trong `ready`, không tự đặt vị trí hay kích thước.
+
+`target = {cx, cy, w, aspect}`, cùng định nghĩa với [`guidance.js`](../../../static/js/guidance.js) hiện tại:
+- Toạ độ chuẩn hoá 0–1 theo khung **đã lật gương**, tức đúng như hình người dùng nhìn thấy.
+- `cx`, `cy`: tâm oval. `cx` theo chiều rộng, `cy` theo chiều cao khung.
+- `w`: bề rộng oval, tính theo tỉ lệ chiều rộng khung.
+- `aspect`: cao/rộng **tính theo pixel**. Bán kính dọc = bán kính ngang × `aspect`, dù khung ngang hay dọc.
+
+**FE vẽ:**
+- Oval vẽ một lần. Vùng ngoài oval làm tối.
+- Viền xanh khi `code === "OK"`, đỏ trong mọi trường hợp khác.
+- Trong pha thu, một vòng tiến độ quanh oval theo `progress`.
+- Vạch răng cưa chỉ chỗ đặt chân tóc là tuỳ chọn, tính từ `target` như `hairlinePath()` hiện tại.
+
+Oval là hình tĩnh nên không bị trễ. Chỉ màu viền, vòng tiến độ và chữ cập nhật theo nhịp phản hồi của server, khoảng 4–6 lần mỗi giây.
+
+**Server chấm** (thay cho `OFF_CENTER` và ngưỡng "60% khung" ở bản trước). Server nhận ảnh **không lật**, nên lật trục x của box trước khi so với `target`, để trái/phải khớp với hình người dùng thấy:
+1. `dx` = tâm mặt − `cx` (theo chiều rộng), `dy` = tâm mặt − `cy` (theo chiều cao).
+2. Nếu `|dx|` hoặc `|dy|` > `max_offset` (0.08): trục nào lệch nhiều hơn thì báo trục đó.
+   - `dx > 0` → `MOVE_LEFT`, `dx < 0` → `MOVE_RIGHT`;
+   - `dy > 0` → `MOVE_UP`, `dy < 0` → `MOVE_DOWN`.
+3. `ratio` = bề rộng mặt / `w`. `ratio < min_ratio` (0.70) → `FAR`; `ratio > max_ratio` (1.05) → `NEAR`.
+4. `min_face_px` vẫn áp dụng sau đó, để mặt luôn đủ pixel cho AdaFace.
+
+**Cần hiệu chỉnh lại:** các ngưỡng 0.70 / 1.05 / 0.08 được chỉnh theo box của MediaPipe (bao quanh 478 điểm mốc). Box của SCRFD to hơn một chút, nhất là phần trán. Khi triển khai phải hiệu chỉnh lại bằng các ảnh trong `data/images/`: chạy cả hai và lấy hệ số quy đổi bề rộng, độ lệch tâm từ box SCRFD sang box MediaPipe.
+
+**Ruling:** `target` nằm trong `[stream.enroll]` của `config.toml`, BE không truyền qua URL.
+**Lý do:** mọi client dùng chung một chuẩn ảnh mẫu.
+**Cái giá nếu sai:** muốn đổi oval cho một giao diện riêng thì phải sửa config của service.
+
+### 4.5 Thời gian và giới hạn
 
 | Giới hạn | Giá trị | Khi vượt |
 |---|---|---|
@@ -197,9 +233,7 @@ Ghi chú:
 4. **Vị trí và kích thước** (tính trên ảnh đã chuẩn hoá ở bước 1; cách tính ngưỡng pixel xem ghi chú ngay sau danh sách):
    - Box chạm mép khung: `EDGE`.
    - Chiều rộng mặt dưới ngưỡng (enroll 80 px, search 40 px): `FAR`.
-   - Riêng enroll:
-     - tâm mặt lệch khỏi tâm khung quá 8% chiều rộng khung: `OFF_CENTER`;
-     - mặt rộng hơn 60% khung: `NEAR`.
+   - Riêng enroll: chấm theo oval `target`, trả `MOVE_*`, `FAR` hoặc `NEAR` (mục 4.4).
 5. **Góc mặt, ước từ 5 điểm.** Ký hiệu: mắt trái L, mắt phải R, mũi N, miệng trái ML, miệng phải MR; E là trung điểm L–R, M là trung điểm ML–MR.
    - roll = góc của vector L→R so với trục ngang.
    - yaw ≈ asin(clamp(2·d/|L−R|, −1, 1)), với d là khoảng cách có dấu từ N tới đường trung trực của L–R.
@@ -389,7 +423,29 @@ ws.onclose = () => clearInterval(timer);
   if (m.resolution) ({ long_side: longSide, quality } = m.resolution);
   ```
 - Video hiển thị có thể lật gương bằng CSS. Ảnh vẽ lên canvas để gửi thì **không** lật.
-- Khung chứa video nên đặt `aspect-ratio` theo `videoWidth / videoHeight` để `box` vẽ khớp với hình, như [`capture.js`](../../../static/js/capture.js) đang làm.
+- Khung chứa video nên đặt `aspect-ratio` theo `videoWidth / videoHeight` để `box` và oval vẽ khớp với hình, như [`capture.js`](../../../static/js/capture.js) đang làm.
+
+**Thêm cho enroll: vẽ oval** (~20 dòng, chuyển từ `_draw()` trong `capture.js`). Lưu `target` khi nhận `ready`, rồi gọi `drawOval(m.code === "OK", m.progress || 0)` sau mỗi `guide`:
+
+```js
+let target = null;                     // trong onmessage: if (m.type === "ready") target = m.target;
+function drawOval(ok, progress) {
+  if (!target) return;
+  const W = overlay.width = overlay.clientWidth, H = overlay.height = overlay.clientHeight;
+  const ctx = overlay.getContext("2d");
+  const cx = target.cx * W, cy = target.cy * H, rx = target.w * W / 2, ry = rx * target.aspect;
+  ctx.fillStyle = "rgba(0,0,0,0.45)";                         // làm tối ngoài oval
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.ellipse(cx, cy, rx, ry, 0, 0, 2 * Math.PI, true); ctx.fill("evenodd");
+  ctx.lineWidth = 4; ctx.strokeStyle = ok ? "#22c55e" : "#ef4444";
+  ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 2 * Math.PI); ctx.stroke();
+  if (progress > 0) {                                          // vòng tiến độ khi thu
+    ctx.lineWidth = 8; ctx.strokeStyle = "#22c55e";
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx + 10, ry + 10, 0, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * progress); ctx.stroke();
+  }
+}
+```
+
+`overlay` là canvas đặt chồng lên video, cùng kích thước hiển thị. Oval vẽ theo toạ độ đã lật gương, nên khớp với video lật bằng CSS.
 
 ### 9.2 BE proxy (Node, ~25 dòng)
 
@@ -436,6 +492,10 @@ stream_idle_s = 10
 max_connections_per_key = 20
 
 [stream.enroll]
+target = { cx = 0.5, cy = 0.45, w = 0.45, aspect = 1.3 }   # oval, gửi cho FE trong ready (mục 4.4)
+max_offset = 0.08         # lệch tâm tối đa so với oval
+min_ratio = 0.70          # bề rộng mặt / bề rộng oval
+max_ratio = 1.05
 settle_ms = 1000
 collect_ms = 1500
 collect_max_ms = 3000
@@ -466,6 +526,7 @@ max_roll = 25
 | Kiểm tra chất lượng | `app/pipeline/quality.py` trên ảnh upload | Mở rộng thêm góc mặt, sáng/nét, kiểm tra cùng người; dùng chung cho REST và stream |
 | Route | `/api/users…`, `/api/identify` | `/faces`, `/faces/search`, `DELETE /faces/{user_id}`, `WS /faces/stream` |
 | Xác thực | Không có | `x-api-key` trên mọi route, trừ trang tĩnh và `/api/health` |
+| Khung oval enroll | FE tự định nghĩa trong `guidance.js`, tự chấm | Server định nghĩa (`target` trong `ready`) và chấm; FE chỉ vẽ (mục 4.4) |
 | Format kết quả | `matched_user_id`, `top5` | `status`, `matched`, `results` (mục 6) |
 | Trang demo `enroll` / `identify` | Gọi `/api/...` cùng origin | Dùng `WS /faces/stream` (xem ghi chú dưới) |
 | Trang Thống kê, `/api/attempts`, `/api/stats` | Như cũ | Giữ nguyên; attempt từ stream được log như attempt từ `/api/identify` |
@@ -479,6 +540,7 @@ max_roll = 25
 - **Unit:**
   - ước góc mặt từ 5 điểm, trên bộ điểm mốc tổng hợp có yaw/pitch/roll đã biết;
   - sáng/nét trên crop;
+  - chấm theo oval: lật trục x đúng chiều (mặt lệch sang phải trên hình gương → `MOVE_LEFT`), trục lệch nhiều hơn được ưu tiên, `FAR`/`NEAR` theo `min_ratio`/`max_ratio`, ảnh ngang và dọc;
   - chuẩn hoá ảnh: ảnh ngang 640×480, ảnh dọc 480×640, ảnh 1280×720 bị thu về 640×360, ảnh 320×240 giữ nguyên;
   - giới hạn ảnh: file > 300 KB, cạnh dài > 1920, và một JPEG nhỏ khai header 20000×20000 đều bị từ chối mà không decode;
   - `detail` khi mặt nhỏ do frame nhỏ, và khi tỉ lệ khung bất thường;
@@ -486,7 +548,7 @@ max_roll = 25
   - máy trạng thái với chuỗi kết quả frame có dấu thời gian giả lập: settle, lỗi ngắn, lỗi dài, MULTI, hết `collect_max_ms`, timeout, idle.
 - **API:**
   - REST `/faces`, `/faces/search`: `user_ids`, `top_k`, `overwrite` / `FACE_EXISTS`, 401 khi thiếu key;
-  - WebSocket qua `TestClient.websocket_connect` với pipeline giả: thứ tự message `ready → guide… → collect → … → result`, đóng với mã đúng;
+  - WebSocket qua `TestClient.websocket_connect` với pipeline giả: thứ tự message `ready → guide… → collect → … → result`, `ready` của enroll có `target` lấy từ config còn của search thì không, đóng với mã đúng;
   - mặc định không có trường `resolution` và không có message `resolution`; với `hints=true` thì có ở `ready`, `collect` và khi huỷ thu;
   - client bỏ qua mọi gợi ý, gửi 640×480 suốt lượt, vẫn ra `result`;
   - `max_bad_frames` frame quá lớn liên tiếp thì đóng `4400` với `FRAME_TOO_LARGE`.
