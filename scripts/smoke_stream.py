@@ -6,9 +6,9 @@ Usage: uv run --no-project --with playwright python scripts/smoke_stream.py
    data/images/enroll/ (those were captured inside the oval, so they pass the enroll gate). Without one it
    falls back to tests/assets/t1.jpg with one face cropped and padded to 640x480 — but every face in that
    group photo is turned (pitch ~40° or yaw > 15°), so enroll then ends in TIMEOUT/POSE. `--image` overrides.
-2. Starts the app on port 8099 with a scratch data_dir and demo_mode on (PID kept in a file; stopped with
+2. Starts the app on port 8099 with a scratch data_dir, a throwaway API key and admin login (PID kept in a file; stopped with
    `pkill -P $PID; kill $PID`).
-3. Runs Chrome headless with a fake camera, enrolls `smoke1` on enroll.html, then identifies on identify.html.
+3. Runs Chrome headless with a fake camera, logs in as admin, enrolls `smoke1` on enroll.html, then identifies on identify.html.
 Prints `enroll: enrolled`, `search: matched smoke1`, `js errors: N`; exits non-zero on failure.
 """
 from __future__ import annotations
@@ -39,7 +39,8 @@ from pathlib import Path
 import uvicorn
 from app.api import create_app
 from app.config import load_settings
-s = replace(load_settings(), demo_mode=True, data_dir=Path(sys.argv[1]))
+s = replace(load_settings(), data_dir=Path(sys.argv[1]),
+            api_keys=["smoke-key"], admin_user="admin", admin_password="smoke-pw")
 uvicorn.run(create_app(s), host="127.0.0.1", port=int(sys.argv[2]), log_level="warning")
 """
 
@@ -121,6 +122,13 @@ def main() -> int:
             page.on("console", lambda m: m.type == "error" and errors.append(m.text))
             page.on("websocket", lambda ws: ws.on(
                 "framereceived", lambda f: ws_msgs.append(json.loads(f if isinstance(f, str) else f.decode()))))
+
+            page.goto(f"{BASE}/enroll.html")
+            page.fill("#login-user", "admin")
+            page.fill("#login-pass", "smoke-pw")
+            page.click("#login-btn")
+            page.wait_for_selector("#user-id")
+            print("login: ok")
 
             def start_enroll():
                 page.fill("#user-id", "smoke1")

@@ -33,10 +33,17 @@ uv run uvicorn app.main:app --port 8000
 
 Mở http://localhost:8000. Trình duyệt chỉ cho dùng camera trên `localhost` hoặc HTTPS.
 
-**Auth.** Mọi route trừ file tĩnh và `/api/health` cần header `x-api-key`. Khai báo key trong `api_keys` của `config.toml`
-hoặc biến môi trường `FACE_API_KEYS` (phân tách bằng dấu phẩy, ghi đè `config.toml`). Không commit key thật.
-Trình duyệt không gửi được header khi mở WebSocket, nên các trang demo cần `demo_mode = true` trong `config.toml`:
-khi đó request **cùng origin** không có key được chấp nhận. Chỉ bật trên máy local, không bật trên máy truy cập được từ mạng.
+**Auth.** Mọi route trừ file tĩnh, `/api/health` và `POST /auth/login` cần header `Authorization: Bearer <key>`
+(header `x-api-key` cũ không còn được chấp nhận). Cấu hình qua biến môi trường, chép `.env.example` thành `.env` rồi điền:
+
+- `FACE_API_KEYS`: các key, phân tách bằng dấu phẩy (ghi đè `api_keys` trong `config.toml`). Không commit key thật.
+- `FACE_ADMIN_USER`, `FACE_ADMIN_PASSWORD`: tài khoản admin của các trang demo. Chỉ đọc từ môi trường, không đặt trong `config.toml`.
+
+Chạy kèm `.env`: `uv run --env-file .env uvicorn app.main:app --port 8000`.
+Mở trang demo sẽ thấy form đăng nhập; đăng nhập đúng thì `POST /auth/login` trả về key đầu tiên trong `FACE_API_KEYS`,
+trang lưu key trong `sessionStorage` (mất khi đóng tab) và tự gửi `Authorization: Bearer` cho mọi request.
+Trình duyệt không đặt được header khi mở WebSocket, nên trang demo gửi key qua subprotocol `bearer, <key>`;
+client khác gửi header `Authorization` như bình thường. Thiếu tài khoản admin hoặc key → đăng nhập trả 503 `LOGIN_DISABLED`.
 `/api/health` cho biết đang chạy bằng `CUDAExecutionProvider` hay `CPUExecutionProvider`.
 
 Cấu hình nằm trong `config.toml`. `threshold` (0.4) và `min_norm` (15) chỉ là giá trị khởi điểm, hãy chỉnh lại khi đã có dữ liệu.
@@ -55,7 +62,7 @@ uv run --no-project --with playwright python scripts/smoke_stream.py   # Chrome 
 Các test gắn marker `models` sẽ được bỏ qua nếu thiếu file trong `models/` hoặc `tests/assets/`.
 Test `test_real_detect_and_embed` dùng model thật, giúp phát hiện lỗi tiền xử lý như căn chỉnh sai.
 
-Phần camera kiểm tra bằng tay (cần `demo_mode = true`):
+Phần camera kiểm tra bằng tay (đăng nhập admin trước):
 
 - **Đăng ký:** oval do server gửi; mặt lệch phải trên màn hình (đã lật gương) → "Dịch sang trái"; quá xa/gần, quay đầu, thiếu sáng → thông báo tương ứng; khi đạt, oval xanh và vòng tiến độ đầy rồi trả kết quả.
 - **Nhận diện:** ngồi lệch khung, xa hơn, quay đầu khoảng 20° → vẫn nhận ra; người thứ hai ngồi cạnh → "Chỉ để một người trong khung"; người ngồi phía sau (mặt nhỏ hơn 0.6 lần mặt chính) bị bỏ qua.
@@ -63,7 +70,7 @@ Phần camera kiểm tra bằng tay (cần `demo_mode = true`):
 
 ## API
 
-Chi tiết (tham số, thông điệp, mã lỗi, mẫu tích hợp) ở [spec server-side capture](docs/superpowers/specs/2026-12-10-server-side-capture-design.md). Lỗi luôn có dạng `{code, message, detail?}`. Mọi route cần `x-api-key` (trừ `/api/health`).
+Chi tiết (tham số, thông điệp, mã lỗi, mẫu tích hợp) ở [spec server-side capture](docs/superpowers/specs/2026-12-10-server-side-capture-design.md). Lỗi luôn có dạng `{code, message, detail?}`. Mọi route cần `Authorization: Bearer <key>` (trừ `/api/health` và `POST /auth/login`).
 
 | Method | Path | Gửi lên | Trả về |
 |---|---|---|---|

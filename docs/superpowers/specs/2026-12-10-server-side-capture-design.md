@@ -10,7 +10,7 @@ Date: 2026-12-10 · Updated: 2026-12-11 (server-side frame sizing; oval target; 
   - when to start collecting;
   - which images go into the model;
   - the enroll / search outcome.
-- The face service is not exposed to browsers. Only the integrating party's BE calls it, authenticated with `x-api-key`, like the other AI services (for example voiceprint).
+- The face service is not exposed to browsers. Only the integrating party's BE calls it, authenticated with a Bearer API key, like the other AI services (for example voiceprint).
 - The API has the same style as voiceprint:
   - `POST /faces` to enroll;
   - `POST /faces/search` to search;
@@ -30,7 +30,7 @@ Browser (FE)                Integrating BE                      Face service
 │ camera → canvas  │  WS    │ authenticate user (own    │  WS    │ per frame: SCRFD → checks →   │
 │ send JPEG ──────────────► │ auth) · choose params     │ ─────► │ align → AdaFace (norm)        │
 │ show guide/result ◄────── │ (mode, user_id…) +        │ ◄───── │ state machine WAIT/COLLECT/   │
-└──────────────────┘        │ x-api-key · read result   │        │ MATCH → enroll / search       │
+└──────────────────┘        │ Bearer key · read result  │        │ MATCH → enroll / search       │
                             │ for its business logic    │        │ store template, log attempt   │
                             └──────────────────────────┘        └──────────────────────────────┘
 ```
@@ -41,11 +41,11 @@ Browser (FE)                Integrating BE                      Face service
   - Each scan lasts a few seconds, so WebRTC's bandwidth advantage is negligible.
 - **No sessions or tokens:**
   - The browser never touches the service.
-  - The BE opens the WebSocket to the service with an `x-api-key` header. The result flows through the BE, so the BE can trust it without asking the service again.
+  - The BE opens the WebSocket to the service with an `Authorization: Bearer` header. The result flows through the BE, so the BE can trust it without asking the service again.
 
 ## 3. Service API
 
-Every endpoint requires the `x-api-key` header. A missing or wrong key returns `401 UNAUTHORIZED`. For the WebSocket this happens during the handshake (section 4.1).
+Every endpoint requires the `Authorization: Bearer <key>` header (changed from `x-api-key` on 2026-12-11, see `2026-12-11-admin-login-bearer-design.md`). A missing or wrong key returns `401 UNAUTHORIZED`. For the WebSocket this happens during the handshake (section 4.1).
 
 | Endpoint | Purpose |
 |---|---|
@@ -99,7 +99,7 @@ Limits that protect the service are not field checks and still apply: the number
 ```
 wss://<face>/faces/stream?mode=search&top_k=5&user_ids=tyan&user_ids=hieuthuhai
 wss://<face>/faces/stream?mode=enroll&user_id=hieuthuhai&name=HIEUTHUHAI&overwrite=false
-Header: x-api-key: <key>
+Header: Authorization: Bearer <key>
 ```
 
 | Param | Mode | Default | Notes |
@@ -116,7 +116,7 @@ Header: x-api-key: <key>
 
 | Check | HTTP response |
 |---|---|
-| Missing or wrong `x-api-key` | `401 UNAUTHORIZED` |
+| Missing or wrong Bearer key | `401 UNAUTHORIZED` |
 | Too many open connections for this key | `429 TOO_MANY_CONNECTIONS` |
 | Missing required field | `422 INVALID_REQUEST`, `detail: "missing <field>"` |
 | `mode=enroll`, `overwrite` false, and the user already has a face | `409 FACE_EXISTS` |
@@ -125,7 +125,7 @@ Only after all of these pass does the server accept the socket and send `ready`.
 
 Notes for clients:
 - Node's `ws` library reports a rejected handshake through the `unexpected-response` event, with the status code and a readable body (see section 9.2).
-- A browser cannot read the status of a failed handshake; it only sees `error` followed by `close` with code `1006`. Only the internal demo pages connect from a browser, and they do so through `demo_mode` (section 11).
+- A browser cannot read the status of a failed handshake; it only sees `error` followed by `close` with code `1006`. Only the internal demo pages connect from a browser, and they send the key as the WS subprotocol `bearer, <key>` after an admin login (`2026-12-11-admin-login-bearer-design.md`).
 
 ### 4.2 Messages up (FE → BE → service)
 
@@ -399,18 +399,18 @@ On the WebSocket, failures after the socket is open are reported with an `error`
 
 ```bash
 # Enroll from existing images (2–8 images)
-curl -X POST https://<face>/faces -H 'x-api-key: …' \
+curl -X POST https://<face>/faces -H 'Authorization: Bearer …' \
   -F 'user_id="hieuthuhai"' -F 'name="HIEUTHUHAI"' -F 'overwrite="false"' \
   -F 'images=@1.jpg' -F 'images=@2.jpg' -F 'images=@3.jpg'
 
 # Search from existing images
-curl -X POST https://<face>/faces/search -H 'x-api-key: …' \
+curl -X POST https://<face>/faces/search -H 'Authorization: Bearer …' \
   -F 'top_k="5"' -F 'user_ids="tyan"' -F 'user_ids="hieuthuhai"' \
   -F 'images=@q1.jpg' -F 'images=@q2.jpg' -F 'images=@q3.jpg'
 
 # List / delete
-curl https://<face>/faces -H 'x-api-key: …'
-curl -X DELETE https://<face>/faces/hieuthuhai -H 'x-api-key: …'
+curl https://<face>/faces -H 'Authorization: Bearer …'
+curl -X DELETE https://<face>/faces/hieuthuhai -H 'Authorization: Bearer …'
 ```
 
 - Uploaded images go through the steps of section 5.1 (with the mode's thresholds), the same-person check, then MATCH. The time-based state machine does not apply.
@@ -421,7 +421,7 @@ curl -X DELETE https://<face>/faces/hieuthuhai -H 'x-api-key: …'
 
 | HTTP | WS close (after accept) | `code` | When |
 |---|---|---|---|
-| 401 | — | `UNAUTHORIZED` | missing or wrong `x-api-key` (WS: at the handshake) |
+| 401 | — | `UNAUTHORIZED` | missing or wrong Bearer key (WS: at the handshake) |
 | 404 | — | `USER_NOT_FOUND` | deleting a user that does not exist |
 | 409 | `4409` | `FACE_EXISTS` | enroll with `overwrite=false` when the user already has a face. WS: checked at the handshake; `4409` only if another connection enrolled the same user while this one was collecting |
 | 422 | — | `INVALID_REQUEST` | a required field is missing (section 3.1); `detail` names it |
@@ -506,7 +506,7 @@ wss.on("connection", async (client, req) => {
   const q = mode === "enroll"
     ? `mode=enroll&user_id=${encodeURIComponent(user.id)}&name=${encodeURIComponent(user.name)}&overwrite=true`
     : `mode=search&top_k=5`;
-  const face = new WebSocket(`${FACE_WS}/faces/stream?${q}`, { headers: { "x-api-key": FACE_API_KEY } });
+  const face = new WebSocket(`${FACE_WS}/faces/stream?${q}`, { headers: { Authorization: `Bearer ${FACE_API_KEY}` } });
   face.binaryType = "arraybuffer";
   face.on("unexpected-response", (_req, res) => {             // rejected at the handshake (401/409/422/429)
     let body = ""; res.on("data", c => (body += c));
@@ -587,9 +587,7 @@ max_roll = 25
 | Demo `enroll` / `identify` pages | Call `/api/...` on the same origin | Use `WS /faces/stream` (see the note below) |
 | Stats page, `/api/attempts`, `/api/stats` | As is | Unchanged; stream attempts are logged like `/api/identify` attempts |
 
-**Ruling: internal demo pages.** A browser cannot send `x-api-key` when opening a WebSocket.
-- With `demo_mode = true` (default `false`), the service accepts requests without a key from its own origin. The default is `false` so production never exposes this path.
-- **Cost if wrong:** turning on `demo_mode` on a machine reachable from a network lets anyone on that network use the service.
+**Ruling: internal demo pages.** Superseded on 2026-12-11: `demo_mode` was removed; the demo pages log in as admin and send the key as the WS subprotocol `bearer, <key>` (see `2026-12-11-admin-login-bearer-design.md`).
 
 ## 12. Testing
 
