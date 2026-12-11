@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from .types import FrameResult, RejectCode
-
 
 def consistency_filter(embs: list[np.ndarray], norms: list[float], min_cos: float) -> tuple[list[int], int]:
     """Kiểm tra cùng một người (spec §5.2): anchor = frame norm cao nhất; bỏ frame có cosine < min_cos.
@@ -28,11 +26,3 @@ def combine(embs: list[np.ndarray], norms: list[float], idxs: list[int], top_k: 
     v = np.mean([embs[i] for i in used], axis=0)
     v = (v / np.linalg.norm(v)).astype(np.float32)
     return v, float(norms[used[0]]), used
-
-
-def main_reject_reason(frames: list[FrameResult], fallback: RejectCode) -> RejectCode:
-    """Lý do bị loại phổ biến nhất trong các frame (hoà → lý do xuất hiện trước); không có → fallback."""
-    reasons = [f.reason for f in frames if not f.ok and f.reason is not None]
-    if not reasons:
-        return fallback
-    return max(dict.fromkeys(reasons), key=reasons.count)

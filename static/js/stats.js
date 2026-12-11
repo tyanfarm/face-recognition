@@ -7,6 +7,9 @@ const $ = id => document.getElementById(id);
 const REASON = {
   INVALID_IMAGE: "Ảnh không hợp lệ", NO_FACE: "Không thấy mặt", MULTIPLE_FACES: "Nhiều mặt",
   FACE_TOO_SMALL: "Mặt quá nhỏ", LOW_QUALITY: "Chất lượng thấp", NOT_ENOUGH_GOOD_FRAMES: "Không đủ ảnh tốt",
+  MULTI: "Nhiều mặt", FAR: "Mặt quá xa", NEAR: "Mặt quá gần", EDGE: "Khuất mép khung", POSE: "Nghiêng mặt",
+  DARK: "Thiếu sáng", BRIGHT: "Quá sáng", BLUR: "Mờ / rung", MOVE_LEFT: "Lệch khung", MOVE_RIGHT: "Lệch khung",
+  MOVE_UP: "Lệch khung", MOVE_DOWN: "Lệch khung", FRAME_TOO_LARGE: "Ảnh quá lớn",
 };
 let charts = {};
 let names = {};

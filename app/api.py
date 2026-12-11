@@ -1,39 +1,38 @@
 """REST API + phục vụ trang tĩnh."""
 from __future__ import annotations
 
-import re
-import sqlite3
-import uuid
-from pathlib import Path
-
-from fastapi import Body, FastAPI, File, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
 
+from .auth import Unauthorized, require_key, unauthorized_body
 from .config import Settings
 from .db import Repo
-from .matcher import ScoreEntry, score_all
+from .faces import FaceExists, FaceService
+from .matcher import ScoreEntry
 from .metrics import AttemptForStats, compute_stats
-from .pipeline.quality import main_reject_reason
-from .pipeline.types import MESSAGES, ProcessResult, RejectCode
-
-
-USER_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
-
-
-def parse_user_id(v) -> str | None:
-    """user_id do hệ thống bên ngoài cấp: chuỗi an toàn cho đường dẫn, hoặc số nguyên (đổi sang chuỗi)."""
-    if isinstance(v, int) and not isinstance(v, bool):
-        v = str(v)
-    if isinstance(v, str) and USER_ID_RE.fullmatch(v):
-        return v
-    return None
+from .params import missing, present, read_bool, read_name, read_top_k
+from .pipeline.batch import UploadEval, evaluate_upload
+from .pipeline.types import FRAME_MESSAGES, MESSAGES, FrameCode, RejectCode
 
 
 def err(status: int, code: RejectCode, **extra) -> JSONResponse:
     return JSONResponse({"code": code.value, "message": MESSAGES[code], **extra}, status_code=status)
+
+
+def not_enough(ev: UploadEval) -> JSONResponse:
+    reason = ev.main_reason or FrameCode.NO_FACE
+    code = RejectCode.NOT_ENOUGH_GOOD_FRAMES
+    return JSONResponse({"status": "failed", "code": code.value, "main_reason": reason.value,
+                         "message": f"{MESSAGES[code]} ({FRAME_MESSAGES[reason]})",
+                         "frames": [f.to_public() for f in ev.frames]}, status_code=422)
+
+
+def first_image(ev: UploadEval) -> bytes | None:
+    return next((b for b in ev.normalized if b is not None), None)
 
 
 def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
@@ -47,7 +46,13 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
     mv = settings.model_version
 
     app = FastAPI(title="Face recognition eval")
-    app.state.pipeline, app.state.repo = pipeline, repo
+    faces = FaceService(settings, repo, images_root)
+    app.state.pipeline, app.state.repo, app.state.settings, app.state.faces = pipeline, repo, settings, faces
+    auth = [Depends(require_key)]
+
+    @app.exception_handler(Unauthorized)
+    async def _unauthorized(_: Request, __: Unauthorized):
+        return JSONResponse(unauthorized_body(), status_code=401)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):
@@ -55,20 +60,6 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
                              "detail": exc.errors()}, status_code=422)
 
     # ---------- helpers ----------
-    def save_image(rel: str, data: bytes) -> str:
-        p = images_root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(data)
-        return rel
-
-    async def read_images(images: list[UploadFile] | None) -> list[bytes] | JSONResponse:
-        images = images or []
-        if not images:
-            return err(422, RejectCode.NOT_ENOUGH_GOOD_FRAMES)
-        if len(images) > settings.max_images:
-            return err(422, RejectCode.TOO_MANY_IMAGES)
-        return [await f.read() for f in images]
-
     def names() -> dict[str, str]:
         return {u["user_id"]: u["name"] for u in repo.list_users(mv)}
 
@@ -97,96 +88,71 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
             return a["templates"].get(pid)
         return next((e.template_id for e in a["scores"] if e.user_id == pid), a.get("label_template_id"))
 
-    def public_frames(r: ProcessResult) -> list[dict]:
-        return [f.to_public() for f in r.frames]
-
     # ---------- routes ----------
     @app.get("/api/health")
     def health():
         return {**pipeline.info(), "threshold": settings.threshold}
 
-    @app.get("/api/users")
-    def list_users():
-        return [{**p, "enrolled": p["template_id"] is not None} for p in repo.list_users(mv)]
+    async def read_form(request: Request, required_user: bool):
+        form = await request.form()
+        images = [f for f in form.getlist("images") if isinstance(f, UploadFile)]
+        if required_user and not present(form.get("user_id")):
+            return missing("user_id")
+        if not images:
+            return missing("images")
+        if len(images) > settings.max_images:
+            return err(422, RejectCode.TOO_MANY_IMAGES)
+        return form, [await f.read() for f in images]
 
-    @app.post("/api/users", status_code=201)
-    def create_user(body: dict = Body(...)):
-        user_id = parse_user_id(body.get("user_id"))
-        if user_id is None:
-            return err(422, RejectCode.INVALID_USER_ID)
-        name = body.get("name", user_id)
-        if name is None:
-            name = user_id
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
-            return err(422, RejectCode.INVALID_NAME)
+    @app.post("/faces", dependencies=auth)
+    async def enroll(request: Request):
+        r = await read_form(request, required_user=True)
+        if isinstance(r, JSONResponse):
+            return r
+        form, data = r
+        user_id = str(form.get("user_id"))
+        overwrite = read_bool(form.get("overwrite"))
+        if faces.enroll_conflict(user_id, overwrite):
+            return err(409, RejectCode.FACE_EXISTS)
+        ev: UploadEval = await run_in_threadpool(evaluate_upload, pipeline, data, "enroll", settings)
+        if ev.collected is None:
+            return not_enough(ev)
+        saves = [(jpeg, f.code == FrameCode.OK, None if f.code == FrameCode.OK else f.code.value, f.norm, f.det_score)
+                 for f, jpeg in zip(ev.frames, ev.normalized) if jpeg is not None]
         try:
-            repo.create_user(user_id, name)
-        except sqlite3.IntegrityError:
-            return err(409, RejectCode.USER_ID_TAKEN)
-        return {"user_id": user_id, "name": name.strip()}
+            return await run_in_threadpool(faces.enroll, user_id, read_name(form.get("name"), user_id),
+                                           overwrite, ev.collected, saves)
+        except FaceExists:
+            return err(409, RejectCode.FACE_EXISTS)
 
-    @app.delete("/api/users/{user_id}", status_code=204)
-    def delete_user(user_id: str):
-        if repo.get_user(user_id) is None:
+    @app.post("/faces/search", dependencies=auth)
+    async def search(request: Request):
+        r = await read_form(request, required_user=False)
+        if isinstance(r, JSONResponse):
+            return r
+        form, data = r
+        user_ids = [str(u) for u in form.getlist("user_ids") if isinstance(u, str) and present(u)] or None
+        ev: UploadEval = await run_in_threadpool(evaluate_upload, pipeline, data, "search", settings)
+        if ev.collected is None:
+            best = max((f for f in ev.frames if f.norm is not None), key=lambda f: f.norm, default=None)
+            await run_in_threadpool(faces.log_rejected_search, ev.main_reason or FrameCode.NO_FACE,
+                                    best.norm if best else None, first_image(ev))
+            return not_enough(ev)
+        c = ev.collected
+        return await run_in_threadpool(faces.search, c, ev.normalized[c.best_index],
+                                       read_top_k(form.get("top_k")), user_ids)
+
+    @app.get("/faces", dependencies=auth)
+    def list_faces():
+        return faces.list_faces()
+
+    @app.delete("/faces/{user_id:path}", dependencies=auth)
+    def delete_face(user_id: str):
+        if not faces.delete(user_id):
             return err(404, RejectCode.USER_NOT_FOUND)
-        for rel in repo.delete_user(user_id):
-            (images_root / rel).unlink(missing_ok=True)
         return Response(status_code=204)
 
-    @app.post("/api/users/{user_id}/enroll")
-    async def enroll(user_id: str, images: list[UploadFile] | None = File(None)):
-        if repo.get_user(user_id) is None:
-            return err(404, RejectCode.USER_NOT_FOUND)
-        data = await read_images(images)
-        if isinstance(data, JSONResponse):
-            return data
-        result: ProcessResult = await run_in_threadpool(pipeline.process, data, "enroll")
-        batch = uuid.uuid4().hex
-        for f, raw in zip(result.frames, data):
-            rel = save_image(f"enroll/{user_id}/{batch}_{f.index}.jpg", raw)
-            repo.add_enroll_frame(user_id, rel, f.ok, f.reason.value if f.reason else None, f.norm, f.det_score)
-        agg = result.aggregate
-        if not agg.ok:
-            return err(422, agg.reason, frames=public_frames(result))
-        tid = repo.save_template(user_id, mv, agg.vector, len(agg.used_indices))
-        return {"saved": True, "template_id": tid, "frames": public_frames(result)}
-
-    @app.post("/api/identify")
-    async def identify(images: list[UploadFile] | None = File(None)):
-        """Lưu lần quét chưa gắn nhãn; nhãn đúng được gắn sau ở trang Thống kê."""
-        cur = repo.current_templates(mv)
-        data = await read_images(images)
-        if isinstance(data, JSONResponse):
-            return data
-        result: ProcessResult = await run_in_threadpool(pipeline.process, data, "identify")
-        agg = result.aggregate
-        best = agg.best_index if agg.best_index is not None and agg.best_index < len(data) else 0
-        image_path = save_image(f"attempts/{uuid.uuid4().hex}.jpg", data[best])
-        common = dict(model_version=mv, true_user_id=None, threshold_at_time=settings.threshold,
-                      image_path=image_path, label_template_id=None, labeled=False,
-                      templates={pid: tid for pid, (tid, _) in cur.items()})
-        if not agg.ok:
-            # Lưu lý do chính theo từng frame (NO_FACE, LOW_QUALITY…) để thống kê FTA theo lý do có ý nghĩa.
-            main = main_reject_reason(result.frames, agg.reason)
-            aid = repo.add_attempt(**common, status="rejected", reject_reason=main.value,
-                                   query_embedding=None, query_norm=agg.norm, top1_user_id=None,
-                                   top1_score=None, scores=[])
-            return {"attempt_id": aid, "status": "rejected", "code": agg.reason.value,
-                    "message": f"{MESSAGES[agg.reason]} ({MESSAGES[main]})" if main != agg.reason else MESSAGES[agg.reason],
-                    "main_reason": main.value, "frames": public_frames(result)}
-        scores = score_all(agg.vector, cur)
-        top = scores[0] if scores else None
-        aid = repo.add_attempt(**common, status="scored", reject_reason=None, query_embedding=agg.vector,
-                               query_norm=agg.norm, top1_user_id=top.user_id if top else None,
-                               top1_score=top.score if top else None, scores=scores)
-        matched = top.user_id if top and top.score >= settings.threshold else None
-        name_of = names()
-        return {"attempt_id": aid, "status": "scored", "query_norm": agg.norm, "threshold": settings.threshold,
-                "top5": top5(scores, name_of), "matched_user_id": matched,
-                "matched_name": name_of.get(matched) if matched is not None else None,
-                "frames": public_frames(result)}
-
-    @app.get("/api/attempts")
+    @app.get("/api/attempts", dependencies=auth)
     def list_attempts():
         cur = {pid: tid for pid, (tid, _) in repo.current_templates(mv).items()}
         name_of = names()
@@ -199,7 +165,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
                         "stale": is_stale({**a, "scores": scores}, cur)})
         return out
 
-    @app.patch("/api/attempts/{attempt_id}")
+    @app.patch("/api/attempts/{attempt_id}", dependencies=auth)
     def patch_attempt(attempt_id: int, body: dict = Body(...)):
         a = repo.get_attempt(attempt_id)
         if a is None:
@@ -219,7 +185,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
         return {"id": a["id"], "true_user_id": a["true_user_id"], "excluded": a["excluded"],
                 "labeled": a["labeled"]}
 
-    @app.get("/api/stats")
+    @app.get("/api/stats", dependencies=auth)
     def stats(target_far: float = 0.01, threshold: float | None = None):
         cur = {pid: tid for pid, (tid, _) in repo.current_templates(mv).items()}
         atts = [AttemptForStats(a["true_user_id"], a["status"], a["reject_reason"], a["scores"],
@@ -227,7 +193,7 @@ def create_app(settings: Settings, pipeline=None, repo=None) -> FastAPI:
                 for a in repo.list_attempts(mv) if not a["excluded"]]
         return compute_stats(atts, cur, settings.threshold if threshold is None else threshold, target_far)
 
-    @app.get("/api/images/{path:path}")
+    @app.get("/api/images/{path:path}", dependencies=auth)
     def image(path: str):
         p = (images_root / path).resolve()
         if not p.is_relative_to(images_root) or not p.is_file():
